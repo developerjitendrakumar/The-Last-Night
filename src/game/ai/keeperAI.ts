@@ -1,0 +1,1481 @@
+import { DIFFICULTY_CONFIGS, FLOOR_Y } from '../core/constants';
+import type {
+  AABB,
+  ActNumber,
+  Difficulty,
+  DoorDef,
+  HidingSpotDef,
+  KeeperAnimAction,
+  KeeperState,
+  NavNode,
+  NoiseEvent,
+  RoomDef,
+  StairZone,
+  Vec3,
+} from '../core/types';
+import { NavGraph } from '../navigation/navGraph';
+import {
+  castObstacleRay,
+  countOccludingWalls,
+  hasLineOfSight,
+  hasMultiPointLineOfSight,
+  resolveHorizontalCollision,
+  sampleWalkableFloorY,
+} from '../physics/collision';
+
+const KEEPER_RADIUS = 0.34;
+const KEEPER_HEIGHT = 2.02;
+const KEEPER_EYE_HEIGHT = 1.82;
+const DEFAULT_FLOOR_LEVELS = [FLOOR_Y.basement, FLOOR_Y.ground, FLOOR_Y.upper, FLOOR_Y.attic];
+
+const ATTACK_WINDUP_SEC = 0.24;
+const ATTACK_STRIKE_SEC = 0.2;
+const ATTACK_RECOVER_SEC = 0.46;
+const ATTACK_TOTAL_SEC = ATTACK_WINDUP_SEC + ATTACK_STRIKE_SEC + ATTACK_RECOVER_SEC;
+
+export interface KeeperMemory {
+  lastKnownPlayerPos: Vec3 | null;
+  lastKnownPlayerRoomId: string | null;
+  lastHeardNoisePos: Vec3 | null;
+  lastHeardNoiseRoomId: string | null;
+  timeSinceLastDetection: number;
+  searchedNodeIds: string[];
+  searchedRoomIds: string[];
+  investigationTarget: Vec3 | null;
+  searchTargetRoomId: string | null;
+  checkedHidingSpotIds: string[];
+  witnessedHidingSpotId: string | null;
+}
+
+export interface KeeperUpdateInput {
+  dt: number;
+  playerPos: Vec3;
+  playerEyePos: Vec3;
+  playerCrouching: boolean;
+  playerHidingSpotId: string | null;
+  playerFlashlightOn: boolean;
+  act: ActNumber;
+  colliders: readonly AABB[];
+  openDoorIds: ReadonlySet<string>;
+  unlockedDoorIds?: ReadonlySet<string>;
+  doors?: readonly DoorDef[];
+  stairs?: readonly StairZone[];
+  rooms?: readonly RoomDef[];
+  floorLevels?: readonly number[];
+  hidingSpots: readonly HidingSpotDef[];
+}
+
+export interface KeeperUpdateEvents {
+  detectedPlayer: boolean;
+  suspiciousAlert: boolean;
+  attackWindup: boolean;
+  attackedPlayer: boolean;
+  openedDoorId: string | null;
+  rattledLockedDoorId: string | null;
+  inspectedHidingSpotId: string | null;
+  caughtInHidingSpotId: string | null;
+  lostPlayer: boolean;
+  returnedToPatrol: boolean;
+  distanceToPlayer: number;
+}
+
+export class KeeperAI {
+  public position: Vec3;
+  public yaw: number;
+  public state: KeeperState = 'PATROL';
+  public animAction: KeeperAnimAction = 'walk';
+  public animProgress = 0;
+  public difficulty: Difficulty;
+  public memory: KeeperMemory;
+  public currentSpeed = 0;
+  public detectionMeter = 0; // 0..1 visual awareness gauge
+
+  private readonly navGraph: NavGraph;
+  private readonly patrolCircuits: NavNode[][];
+  private activeCircuitIndex = 0;
+  private patrolIndex = 0;
+  private currentPath: NavNode[] = [];
+  private pathIndex = 0;
+
+  private stateTimer = 0;
+  private attackTimer = 0;
+  private attackHitDealt = false;
+  private attackCaughtHidingSpotId: string | null = null;
+  private attackCooldown = 0;
+  private repathTimer = 0;
+  private losGraceTimer = 0;
+  private stuckTimer = 0;
+
+  // Closed-door physical opening state (Keeper never walks through closed doors)
+  private openingDoorId: string | null = null;
+  private openingDoorTimer = 0;
+  private openingDoorDuration = 0.6;
+  private lockedDoorCooldowns = new Map<string, number>();
+
+  // Room search & hiding inspection state
+  private searchWaypoints: NavNode[] = [];
+  private searchWaypointIndex = 0;
+  private searchPauseTimer = 0;
+  private inspectTargetSpot: HidingSpotDef | null = null;
+  private inspectPhaseTimer = 0;
+  private inspectChecked = false;
+  private lastRoomId: string | null = null;
+
+  private randomSeed = 1337;
+
+  constructor(navGraph: NavGraph, difficulty: Difficulty, startPosition?: Vec3, seed = 1337) {
+    this.navGraph = navGraph;
+    this.difficulty = difficulty;
+    this.randomSeed = seed;
+    this.patrolCircuits = this.buildPatrolCircuits(navGraph);
+
+    const startNode = this.patrolCircuits[0]?.[0] ?? navGraph.nodes[0];
+    this.position = startPosition
+      ? { ...startPosition }
+      : startNode
+      ? { x: startNode.x, y: startNode.y, z: startNode.z }
+      : { x: 2.1, y: 0, z: -9.8 };
+    this.yaw = 0;
+    this.memory = this.createEmptyMemory();
+    this.planNextPatrolTarget(new Set(), []);
+  }
+
+  private createEmptyMemory(): KeeperMemory {
+    return {
+      lastKnownPlayerPos: null,
+      lastKnownPlayerRoomId: null,
+      lastHeardNoisePos: null,
+      lastHeardNoiseRoomId: null,
+      timeSinceLastDetection: 999,
+      searchedNodeIds: [],
+      searchedRoomIds: [],
+      investigationTarget: null,
+      searchTargetRoomId: null,
+      checkedHidingSpotIds: [],
+      witnessedHidingSpotId: null,
+    };
+  }
+
+  /**
+   * Builds multiple realistic multi-floor patrol circuits (Ground Wing, Upper Wing, Basement Sweep)
+   * so patrol routes span the mansion believably and unpredictably.
+   */
+  private buildPatrolCircuits(navGraph: NavGraph): NavNode[][] {
+    const byId = (ids: string[]): NavNode[] =>
+      ids.map((id) => navGraph.getNode(id)).filter((n): n is NavNode => Boolean(n));
+
+    const groundLoop = byId([
+      'g_dining',
+      'g_stair_aisle_e',
+      'g_hall_n',
+      'g_living',
+      'g_kitchen',
+      'g_pantry',
+      'g_dining_w',
+      'g_dining',
+      'g_hall_n',
+      'g_library',
+      'g_study',
+      'g_library',
+      'g_hall_n',
+      'g_hall_s',
+      'g_storage',
+      'g_conservatory',
+      'g_storage',
+      'g_hall_s',
+      'g_mainbed',
+    ]);
+
+    const upperLoop = byId([
+      'g_hall_n',
+      'u_hall_n',
+      'u_music',
+      'u_hidden',
+      'u_nursery',
+      'u_childrens',
+      'u_hall_s',
+      'u_hall_e',
+      'u_dressing',
+      'u_master',
+      'u_hall_n',
+      'g_hall_n',
+    ]);
+
+    const basementLoop = byId([
+      'g_storage',
+      'b_water_pump',
+      'b_hall_mid',
+      'b_generator',
+      'b_hall_mid',
+      'b_hall_n',
+      'b_workshop',
+      'b_hall_n',
+      'b_mechanical',
+      'b_hall_n',
+      'b_hall_s',
+      'b_prison',
+      'b_hall_mid',
+      'b_water_pump',
+      'g_storage',
+    ]);
+
+    const fallback = navGraph.getPatrolRoute();
+    const circuits = [groundLoop, upperLoop, basementLoop].filter((c) => c.length > 0);
+    return circuits.length > 0 ? circuits : [fallback.length > 0 ? fallback : [...navGraph.nodes]];
+  }
+
+  public setDifficulty(difficulty: Difficulty): void {
+    this.difficulty = difficulty;
+  }
+
+  public getCurrentPath(): readonly NavNode[] {
+    return this.currentPath;
+  }
+
+  public getInspectTargetSpotId(): string | null {
+    return this.inspectTargetSpot?.id ?? null;
+  }
+
+  public getOpeningDoorId(): string | null {
+    return this.openingDoorId;
+  }
+
+  public resetToPatrol(startPosition?: Vec3): void {
+    const startNode = this.patrolCircuits[0]?.[0] ?? this.navGraph.nodes[0];
+    this.position = startPosition
+      ? { ...startPosition }
+      : startNode
+      ? { x: startNode.x, y: startNode.y, z: startNode.z }
+      : { x: 2.1, y: 0, z: -9.8 };
+    this.state = 'PATROL';
+    this.animAction = 'walk';
+    this.animProgress = 0;
+    this.stateTimer = 0;
+    this.attackTimer = 0;
+    this.attackHitDealt = false;
+    this.attackCaughtHidingSpotId = null;
+    this.attackCooldown = 1.5;
+    this.detectionMeter = 0;
+    this.losGraceTimer = 0;
+    this.openingDoorId = null;
+    this.openingDoorTimer = 0;
+    this.inspectTargetSpot = null;
+    this.inspectPhaseTimer = 0;
+    this.inspectChecked = false;
+    this.searchWaypoints = [];
+    this.searchWaypointIndex = 0;
+    this.lockedDoorCooldowns.clear();
+    this.memory = this.createEmptyMemory();
+    this.activeCircuitIndex = 0;
+    this.patrolIndex = 0;
+    this.planNextPatrolTarget(new Set(), []);
+  }
+
+  public stun(duration = 3.5): void {
+    this.state = 'STUNNED';
+    this.animAction = 'stunned';
+    this.animProgress = 0;
+    this.stateTimer = duration;
+    this.currentSpeed = 0;
+    this.openingDoorId = null;
+    this.inspectTargetSpot = null;
+  }
+
+  /**
+   * Processes an actual player-generated sound event (footsteps, sprint, door, drop, puzzle).
+   * Applies true 3D distance, vertical floor attenuation, wall-count acoustic muffling,
+   * and difficulty scaling. The Keeper never teleports; it routes via NavGraph to the sound's room.
+   */
+  public hearNoise(
+    noise: NoiseEvent,
+    context?: {
+      colliders?: readonly AABB[];
+      openDoorIds?: ReadonlySet<string>;
+      unlockedDoorIds?: ReadonlySet<string>;
+      doors?: readonly DoorDef[];
+      rooms?: readonly RoomDef[];
+    }
+  ): boolean {
+    if (this.state === 'STUNNED' || this.state === 'ATTACK') return false;
+    if (noise.intensity <= 0) return false;
+
+    const cfg = DIFFICULTY_CONFIGS[this.difficulty];
+    const dx = noise.x - this.position.x;
+    const dy = (noise.y - this.position.y) * 1.75; // sound attenuates across floors
+    const dz = noise.z - this.position.z;
+    const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+
+    // Count solid walls/closed doors between Keeper and sound source for realistic muffling
+    let wallFactor = 1.0;
+    if (context?.colliders && dist > 1.2) {
+      const fromPos: Vec3 = { x: this.position.x, y: this.position.y + 1.5, z: this.position.z };
+      const toPos: Vec3 = { x: noise.x, y: noise.y + 0.9, z: noise.z };
+      const walls = countOccludingWalls(fromPos, toPos, context.colliders, context.openDoorIds);
+      wallFactor = Math.max(0.45, 1 - walls * 0.16);
+    }
+
+    const effectiveRadius = noise.intensity * cfg.keeperHearingMultiplier * wallFactor;
+    if (dist > effectiveRadius) return false;
+
+    const noiseRoomId = this.resolveRoomId(noise, context?.rooms);
+    this.memory.lastHeardNoisePos = { x: noise.x, y: noise.y, z: noise.z };
+    this.memory.lastHeardNoiseRoomId = noiseRoomId;
+    this.memory.investigationTarget = { x: noise.x, y: noise.y, z: noise.z };
+    this.memory.searchTargetRoomId = noiseRoomId;
+
+    // If actively chasing with clear vision, keep chasing; if LOST/SEARCH/INSPECT/PATROL/IDLE/RETURN, react!
+    if (this.state === 'CHASE') {
+      return true;
+    }
+
+    const loudOrClose =
+      dist < effectiveRadius * 0.55 ||
+      noise.source === 'drop' ||
+      noise.source === 'mechanism' ||
+      noise.source === 'sprint';
+
+    const unlocked = context?.unlockedDoorIds ?? new Set<string>();
+    const doors = context?.doors ?? [];
+    const colliders = context?.colliders ?? [];
+
+    this.inspectTargetSpot = null;
+    this.openingDoorId = null;
+
+    if (loudOrClose) {
+      this.state = 'INVESTIGATE';
+      this.stateTimer = 0;
+      this.pathToPosition(this.memory.investigationTarget, doors, unlocked, colliders);
+    } else {
+      this.state = 'SUSPICIOUS';
+      this.stateTimer = 0.95;
+      this.currentSpeed = 0;
+      this.pathToPosition(this.memory.investigationTarget, doors, unlocked, colliders);
+    }
+
+    return true;
+  }
+
+  /**
+   * Raycast-backed vision detection. Never sees through walls or closed doors.
+   * Respects FOV cone, distance, crouching, flashlight visibility, difficulty, and hiding state.
+   */
+  public canSeePlayer(input: KeeperUpdateInput): boolean {
+    if (input.playerHidingSpotId) {
+      return false;
+    }
+
+    const cfg = DIFFICULTY_CONFIGS[this.difficulty];
+    const eyeFrom: Vec3 = {
+      x: this.position.x,
+      y: this.position.y + KEEPER_EYE_HEIGHT,
+      z: this.position.z,
+    };
+    const to = input.playerEyePos;
+    const dx = to.x - eyeFrom.x;
+    const dy = to.y - eyeFrom.y;
+    const dz = to.z - eyeFrom.z;
+    const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+
+    let maxRange = cfg.keeperVisionRange;
+    if (input.playerCrouching) maxRange *= 0.72;
+    if (input.playerFlashlightOn) maxRange *= 1.2;
+    maxRange *= 1 + (input.act - 1) * 0.04;
+
+    if (dist > maxRange) return false;
+
+    // Close-quarters sixth-sense peripheral awareness within 2.1m (still requires clear raycast LOS!)
+    if (dist > 2.1) {
+      const horizLen = Math.sqrt(dx * dx + dz * dz) || 1;
+      const forwardX = Math.sin(this.yaw);
+      const forwardZ = Math.cos(this.yaw);
+      const dot = (dx / horizLen) * forwardX + (dz / horizLen) * forwardZ;
+      const halfFovRad = ((cfg.keeperVisionFovDeg * 0.5) * Math.PI) / 180;
+      if (dot < Math.cos(halfFovRad)) return false;
+    }
+
+    return hasMultiPointLineOfSight(
+      eyeFrom,
+      to,
+      input.playerPos,
+      input.colliders,
+      input.openDoorIds
+    );
+  }
+
+  /**
+   * Notifies the Keeper if the player climbed into a hiding spot while visible or mid-chase nearby.
+   */
+  public notifyPlayerEnteredHiding(spotId: string, input: KeeperUpdateInput): boolean {
+    const spot = input.hidingSpots.find((s) => s.id === spotId);
+    if (!spot) return false;
+
+    const eyeFrom: Vec3 = {
+      x: this.position.x,
+      y: this.position.y + KEEPER_EYE_HEIGHT,
+      z: this.position.z,
+    };
+    const spotEye: Vec3 = { x: spot.exitPosition.x, y: spot.exitPosition.y + 1.35, z: spot.exitPosition.z };
+    const dx = spotEye.x - eyeFrom.x;
+    const dy = spotEye.y - eyeFrom.y;
+    const dz = spotEye.z - eyeFrom.z;
+    const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    const cfg = DIFFICULTY_CONFIGS[this.difficulty];
+
+    const sawEnter =
+      dist <= cfg.keeperVisionRange * 0.9 &&
+      Math.abs(dy) < 2.2 &&
+      hasLineOfSight(eyeFrom, spotEye, input.colliders, input.openDoorIds);
+
+    if (sawEnter || (this.state === 'CHASE' && dist < 5.5 && Math.abs(dy) < 1.5)) {
+      this.memory.witnessedHidingSpotId = spotId;
+      this.memory.lastKnownPlayerPos = { ...spot.exitPosition };
+      this.memory.searchTargetRoomId = this.resolveRoomId(spot.exitPosition, input.rooms);
+      this.beginInspectHidingSpot(
+        spot,
+        input.doors ?? [],
+        input.unlockedDoorIds ?? new Set(),
+        input.colliders
+      );
+      return true;
+    }
+    return false;
+  }
+
+  public update(input: KeeperUpdateInput): KeeperUpdateEvents {
+    const dt = Math.min(0.05, Math.max(0.0001, input.dt));
+    const cfg = DIFFICULTY_CONFIGS[this.difficulty];
+    const actSpeedMult = 1 + (input.act - 1) * 0.05;
+    const doors = input.doors ?? [];
+    const unlockedDoorIds = input.unlockedDoorIds ?? new Set<string>();
+    const stairs = input.stairs ?? [];
+    const floorLevels = input.floorLevels ?? DEFAULT_FLOOR_LEVELS;
+
+    const dxP = input.playerPos.x - this.position.x;
+    const dyP = input.playerPos.y - this.position.y;
+    const dzP = input.playerPos.z - this.position.z;
+    const distToPlayer = Math.sqrt(dxP * dxP + dyP * dyP + dzP * dzP);
+
+    const events: KeeperUpdateEvents = {
+      detectedPlayer: false,
+      suspiciousAlert: false,
+      attackWindup: false,
+      attackedPlayer: false,
+      openedDoorId: null,
+      rattledLockedDoorId: null,
+      inspectedHidingSpotId: null,
+      caughtInHidingSpotId: null,
+      lostPlayer: false,
+      returnedToPatrol: false,
+      distanceToPlayer: distToPlayer,
+    };
+
+    if (this.attackCooldown > 0) this.attackCooldown = Math.max(0, this.attackCooldown - dt);
+    if (this.repathTimer > 0) this.repathTimer = Math.max(0, this.repathTimer - dt);
+    this.memory.timeSinceLastDetection += dt;
+    for (const [dId, cd] of this.lockedDoorCooldowns) {
+      if (cd - dt <= 0) this.lockedDoorCooldowns.delete(dId);
+      else this.lockedDoorCooldowns.set(dId, cd - dt);
+    }
+
+    const currentRoom = this.resolveRoomId(this.position, input.rooms);
+    if (currentRoom) this.lastRoomId = currentRoom;
+
+    // 1. Handle STUNNED state
+    if (this.state === 'STUNNED') {
+      this.stateTimer -= dt;
+      this.currentSpeed = 0;
+      this.animAction = 'stunned';
+      this.animProgress = 0;
+      if (this.stateTimer <= 0) {
+        this.enterSearchState(this.lastRoomId, doors, unlockedDoorIds, input.colliders);
+      }
+      return events;
+    }
+
+    // 2. Handle active ATTACK state (3-phase windup -> strike -> recovery)
+    if (this.state === 'ATTACK') {
+      this.updateAttackState(dt, input, distToPlayer, dyP, doors, unlockedDoorIds, events);
+      return events;
+    }
+
+    // 3. Evaluate raycast vision detection (never sees through walls or closed doors)
+    const seesPlayer = this.canSeePlayer(input);
+    if (seesPlayer) {
+      this.memory.lastKnownPlayerPos = { ...input.playerPos };
+      this.memory.lastKnownPlayerRoomId = this.resolveRoomId(input.playerPos, input.rooms);
+      this.memory.searchTargetRoomId = this.memory.lastKnownPlayerRoomId;
+      this.memory.timeSinceLastDetection = 0;
+      this.losGraceTimer = 0.55;
+
+      // Instant full detection at close range (<= 6.0m) or when already chasing/searching/suspicious
+      const proximityBoost = distToPlayer <= 6.0 ? 25 : distToPlayer < 9.5 ? 2.6 : 1.15;
+      const flashlightBoost = input.playerFlashlightOn ? 1.45 : 1.0;
+      const crouchFactor = input.playerCrouching ? 0.72 : 1.0;
+      const fillRate = cfg.keeperDetectionSpeed * proximityBoost * flashlightBoost * crouchFactor;
+
+      if (this.state === 'CHASE' || this.state === 'LOST') {
+        this.detectionMeter = 1;
+      } else {
+        this.detectionMeter = Math.min(1, this.detectionMeter + dt * fillRate);
+      }
+
+      if (this.detectionMeter >= 1) {
+        if (this.state !== 'CHASE') {
+          events.detectedPlayer = true;
+          this.state = 'CHASE';
+          this.openingDoorId = null;
+          this.inspectTargetSpot = null;
+          this.pathToPosition(input.playerPos, doors, unlockedDoorIds, input.colliders);
+          this.repathTimer = 0.4;
+        }
+      } else if (this.detectionMeter >= 0.35 && this.state !== 'SUSPICIOUS' && this.state !== 'INVESTIGATE') {
+        events.suspiciousAlert = true;
+        this.state = 'SUSPICIOUS';
+        this.stateTimer = 0.85;
+        this.memory.investigationTarget = { ...input.playerPos };
+        this.pathToPosition(input.playerPos, doors, unlockedDoorIds, input.colliders);
+      }
+    } else {
+      this.detectionMeter = Math.max(0, this.detectionMeter - dt * 0.45);
+      if (this.losGraceTimer > 0) {
+        this.losGraceTimer = Math.max(0, this.losGraceTimer - dt);
+      }
+    }
+
+    // 4. If currently pausing to open an unlocked closed door, finish opening before stepping through
+    if (this.openingDoorId) {
+      const stillClosed = !input.openDoorIds.has(this.openingDoorId);
+      const door = doors.find((d) => d.id === this.openingDoorId);
+      if (!stillClosed || !door) {
+        this.openingDoorId = null;
+        this.openingDoorTimer = 0;
+      } else if (door.locked && !unlockedDoorIds.has(door.id)) {
+        // Door became locked; cannot pass
+        events.rattledLockedDoorId = door.id;
+        this.lockedDoorCooldowns.set(door.id, 3.0);
+        this.openingDoorId = null;
+        this.handleBlockedByLockedDoor(doors, unlockedDoorIds, input.colliders);
+        return events;
+      } else {
+        this.currentSpeed = 0;
+        this.animAction = 'open_door';
+        this.turnToward({ x: door.x, y: door.y, z: door.z }, dt * 7.5);
+        this.openingDoorTimer -= dt;
+        this.animProgress = 1 - Math.max(0, this.openingDoorTimer / Math.max(0.05, this.openingDoorDuration));
+        if (this.openingDoorTimer <= 0) {
+          events.openedDoorId = door.id;
+          this.openingDoorId = null;
+          this.openingDoorTimer = 0;
+        }
+        return events;
+      }
+    }
+
+    // 5. Execute State Machine
+    switch (this.state) {
+      case 'IDLE': {
+        this.currentSpeed = 0;
+        this.animAction = 'idle';
+        this.animProgress = 0;
+        this.stateTimer -= dt;
+        // Subtle listening scan while idling
+        this.yaw += Math.sin(this.stateTimer * 1.4) * dt * 0.28;
+        if (this.stateTimer <= 0) {
+          this.state = 'PATROL';
+          this.planNextPatrolTarget(unlockedDoorIds, doors, input.colliders);
+        }
+        break;
+      }
+
+      case 'PATROL': {
+        const speed = cfg.keeperPatrolSpeed * actSpeedMult;
+        this.animAction = 'walk';
+        this.animProgress = 0;
+        const stepRes = this.followPath(speed, dt, input, doors, unlockedDoorIds, stairs, floorLevels, events);
+        if (stepRes === 'reached') {
+          this.state = 'IDLE';
+          this.stateTimer = 1.2 + this.nextRandom() * 1.4;
+          this.currentSpeed = 0;
+          this.animAction = 'idle';
+        } else if (stepRes === 'blocked_locked') {
+          this.handleBlockedByLockedDoor(doors, unlockedDoorIds, input.colliders);
+        }
+        break;
+      }
+
+      case 'SUSPICIOUS': {
+        this.currentSpeed = 0;
+        this.animAction = 'search';
+        this.animProgress = 0;
+        const lookTarget = seesPlayer ? input.playerPos : this.memory.investigationTarget;
+        if (lookTarget) {
+          this.turnToward(lookTarget, dt * 5.2);
+        }
+        this.stateTimer -= dt;
+        if (this.stateTimer <= 0) {
+          if (this.memory.investigationTarget) {
+            this.state = 'INVESTIGATE';
+            this.pathToPosition(this.memory.investigationTarget, doors, unlockedDoorIds, input.colliders);
+          } else {
+            this.state = 'RETURN';
+            this.planReturnPath(unlockedDoorIds, doors, input.colliders);
+          }
+        }
+        break;
+      }
+
+      case 'INVESTIGATE': {
+        const speed = cfg.keeperPatrolSpeed * 1.24 * actSpeedMult;
+        this.animAction = 'walk';
+        this.animProgress = 0;
+        const stepRes = this.followPath(speed, dt, input, doors, unlockedDoorIds, stairs, floorLevels, events);
+        if (stepRes === 'reached' || stepRes === 'blocked_locked') {
+          const roomToSearch =
+            this.memory.searchTargetRoomId ??
+            this.resolveRoomId(this.position, input.rooms);
+          this.enterSearchState(roomToSearch, doors, unlockedDoorIds, input.colliders);
+        }
+        break;
+      }
+
+      case 'SEARCH': {
+        this.updateSearchState(dt, input, cfg, actSpeedMult, doors, unlockedDoorIds, stairs, floorLevels, events);
+        break;
+      }
+
+      case 'INSPECT_HIDING': {
+        this.updateInspectHidingState(dt, input, cfg, actSpeedMult, doors, unlockedDoorIds, stairs, floorLevels, events);
+        break;
+      }
+
+      case 'CHASE': {
+        const chaseSpeed = cfg.keeperChaseSpeed * actSpeedMult;
+        this.animAction = 'run';
+        this.animProgress = 0;
+
+        // If player is within melee range with unobstructed LOS, start structured ATTACK!
+        if (
+          seesPlayer &&
+          distToPlayer <= 1.75 &&
+          Math.abs(dyP) < 1.35 &&
+          this.attackCooldown <= 0
+        ) {
+          this.beginAttack(null);
+          events.attackWindup = true;
+          return events;
+        }
+
+        if (seesPlayer || this.losGraceTimer > 0) {
+          const target = seesPlayer
+            ? input.playerPos
+            : this.memory.lastKnownPlayerPos ?? input.playerPos;
+
+          // Only use direct straight-line pursuit if same floor, close, and obstacle ray is completely clear!
+          const canDirectPursue =
+            seesPlayer &&
+            Math.abs(dyP) < 0.85 &&
+            distToPlayer < 6.5 &&
+            !this.hasDirectObstacle(this.position, target, input.colliders, input.openDoorIds);
+
+          if (canDirectPursue) {
+            this.movePhysicalToward(target, chaseSpeed, dt, input, doors, unlockedDoorIds, stairs, floorLevels, events);
+          } else {
+            if (this.repathTimer <= 0 || this.pathIndex >= this.currentPath.length) {
+              this.pathToPosition(target, doors, unlockedDoorIds, input.colliders);
+              this.repathTimer = 0.42;
+            }
+            const stepRes = this.followPath(chaseSpeed, dt, input, doors, unlockedDoorIds, stairs, floorLevels, events);
+            if (stepRes === 'blocked_locked') {
+              // Player slipped behind a locked door — lose pursuit and search outside
+              this.state = 'LOST';
+              events.lostPlayer = true;
+            }
+          }
+        } else {
+          // Genuinely lost visual contact: transition to LOST and pursue last known position
+          this.state = 'LOST';
+          events.lostPlayer = true;
+          if (this.memory.lastKnownPlayerPos) {
+            this.pathToPosition(this.memory.lastKnownPlayerPos, doors, unlockedDoorIds, input.colliders);
+          }
+        }
+        break;
+      }
+
+      case 'LOST': {
+        const lostSpeed = cfg.keeperChaseSpeed * 0.88 * actSpeedMult;
+        this.animAction = 'run';
+        this.animProgress = 0;
+        const stepRes = this.followPath(lostSpeed, dt, input, doors, unlockedDoorIds, stairs, floorLevels, events);
+        if (stepRes === 'reached' || stepRes === 'blocked_locked') {
+          const roomToSearch =
+            this.memory.lastKnownPlayerRoomId ??
+            this.memory.searchTargetRoomId ??
+            this.resolveRoomId(this.position, input.rooms);
+          this.enterSearchState(roomToSearch, doors, unlockedDoorIds, input.colliders);
+        }
+        break;
+      }
+
+      case 'RETURN': {
+        const speed = cfg.keeperPatrolSpeed * actSpeedMult;
+        this.animAction = 'walk';
+        this.animProgress = 0;
+        const stepRes = this.followPath(speed, dt, input, doors, unlockedDoorIds, stairs, floorLevels, events);
+        if (stepRes === 'reached' || stepRes === 'blocked_locked') {
+          this.state = 'PATROL';
+          this.memory.investigationTarget = null;
+          this.memory.searchTargetRoomId = null;
+          this.memory.witnessedHidingSpotId = null;
+          events.returnedToPatrol = true;
+          this.planNextPatrolTarget(unlockedDoorIds, doors, input.colliders);
+        }
+        break;
+      }
+    }
+
+    return events;
+  }
+
+  // =========================================================================
+  // STATE HANDLERS (SEARCH, INSPECT_HIDING, ATTACK)
+  // =========================================================================
+  private enterSearchState(
+    roomId: string | null,
+    doors: readonly DoorDef[],
+    unlockedDoorIds: ReadonlySet<string>,
+    colliders: readonly AABB[]
+  ): void {
+    const cfg = DIFFICULTY_CONFIGS[this.difficulty];
+    this.state = 'SEARCH';
+    this.stateTimer = cfg.keeperSearchDuration;
+    this.searchPauseTimer = 1.1;
+    this.memory.searchTargetRoomId = roomId;
+
+    const edgeFilter = this.makeEdgeFilter(doors, unlockedDoorIds, colliders);
+    const curNode = this.navGraph.findNearestNode(this.position);
+    const waypoints: NavNode[] = [];
+
+    if (roomId) {
+      const roomNodes = this.navGraph.getNodesInRoom(roomId);
+      for (const n of roomNodes) {
+        if (!waypoints.some((w) => w.id === n.id)) waypoints.push(n);
+      }
+      if (!this.memory.searchedRoomIds.includes(roomId)) {
+        this.memory.searchedRoomIds.push(roomId);
+        if (this.memory.searchedRoomIds.length > 10) this.memory.searchedRoomIds.shift();
+      }
+    }
+
+    if (curNode) {
+      if (!this.memory.searchedNodeIds.includes(curNode.id)) {
+        this.memory.searchedNodeIds.push(curNode.id);
+        if (this.memory.searchedNodeIds.length > 14) this.memory.searchedNodeIds.shift();
+      }
+      const neighbors = this.navGraph.getAdjacentRoomNodes(curNode.id, edgeFilter);
+      // Prefer an unsearched adjacent room node so the Keeper checks connected doorways
+      neighbors.sort((a, b) => {
+        const aSeen = this.memory.searchedNodeIds.includes(a.id) ? 1 : 0;
+        const bSeen = this.memory.searchedNodeIds.includes(b.id) ? 1 : 0;
+        return aSeen - bSeen;
+      });
+      for (let i = 0; i < Math.min(2, neighbors.length); i++) {
+        if (!waypoints.some((w) => w.id === neighbors[i].id)) {
+          waypoints.push(neighbors[i]);
+        }
+      }
+    }
+
+    this.searchWaypoints = waypoints;
+    this.searchWaypointIndex = 0;
+    this.currentPath = [];
+    this.pathIndex = 0;
+  }
+
+  private updateSearchState(
+    dt: number,
+    input: KeeperUpdateInput,
+    cfg: (typeof DIFFICULTY_CONFIGS)[Difficulty],
+    actSpeedMult: number,
+    doors: readonly DoorDef[],
+    unlockedDoorIds: ReadonlySet<string>,
+    stairs: readonly StairZone[],
+    floorLevels: readonly number[],
+    events: KeeperUpdateEvents
+  ): void {
+    this.stateTimer -= dt;
+
+    // 1. If Keeper witnessed player enter a hiding spot, immediately inspect it
+    if (this.memory.witnessedHidingSpotId) {
+      const witnessed = input.hidingSpots.find((s) => s.id === this.memory.witnessedHidingSpotId);
+      if (witnessed) {
+        this.beginInspectHidingSpot(witnessed, doors, unlockedDoorIds, input.colliders);
+        return;
+      }
+    }
+
+    // 2. Check if there is an unchecked hiding spot in the room currently being searched
+    const candidateSpot = this.findSearchRoomHidingSpot(input.hidingSpots, input.rooms);
+    if (candidateSpot && this.searchPauseTimer <= 0.45) {
+      this.memory.checkedHidingSpotIds.push(candidateSpot.id);
+      if (this.memory.checkedHidingSpotIds.length > 8) this.memory.checkedHidingSpotIds.shift();
+      if (this.nextRandom() < cfg.keeperHidingCheckChance) {
+        this.beginInspectHidingSpot(candidateSpot, doors, unlockedDoorIds, input.colliders);
+        return;
+      }
+    }
+
+    // 3. Sweep lantern during search pause, then walk to next room search waypoint
+    if (this.searchPauseTimer > 0) {
+      this.searchPauseTimer -= dt;
+      this.currentSpeed = 0;
+      this.animAction = 'search';
+      this.animProgress = 0;
+      this.yaw += Math.sin(this.stateTimer * 2.1) * dt * 1.25;
+    } else if (this.searchWaypointIndex < this.searchWaypoints.length) {
+      const targetWp = this.searchWaypoints[this.searchWaypointIndex];
+      if (this.pathIndex >= this.currentPath.length) {
+        this.pathToPosition({ x: targetWp.x, y: targetWp.y, z: targetWp.z }, doors, unlockedDoorIds, input.colliders);
+      }
+      this.animAction = 'walk';
+      const stepRes = this.followPath(
+        cfg.keeperPatrolSpeed * 0.92 * actSpeedMult,
+        dt,
+        input,
+        doors,
+        unlockedDoorIds,
+        stairs,
+        floorLevels,
+        events
+      );
+      if (stepRes === 'reached' || stepRes === 'blocked_locked') {
+        if (!this.memory.searchedNodeIds.includes(targetWp.id)) {
+          this.memory.searchedNodeIds.push(targetWp.id);
+        }
+        this.searchWaypointIndex++;
+        this.searchPauseTimer = 1.4;
+        this.currentPath = [];
+        this.pathIndex = 0;
+      }
+    } else {
+      this.currentSpeed = 0;
+      this.animAction = 'search';
+      this.yaw += Math.sin(this.stateTimer * 2.1) * dt * 1.15;
+    }
+
+    if (this.stateTimer <= 0) {
+      this.state = 'RETURN';
+      this.memory.lastKnownPlayerPos = null;
+      this.memory.lastKnownPlayerRoomId = null;
+      this.planReturnPath(unlockedDoorIds, doors, input.colliders);
+    }
+  }
+
+  private beginInspectHidingSpot(
+    spot: HidingSpotDef,
+    doors: readonly DoorDef[],
+    unlockedDoorIds: ReadonlySet<string>,
+    colliders: readonly AABB[]
+  ): void {
+    this.state = 'INSPECT_HIDING';
+    this.inspectTargetSpot = spot;
+    this.inspectPhaseTimer = 1.35;
+    this.inspectChecked = false;
+    this.pathToPosition(spot.exitPosition, doors, unlockedDoorIds, colliders);
+  }
+
+  private updateInspectHidingState(
+    dt: number,
+    input: KeeperUpdateInput,
+    cfg: (typeof DIFFICULTY_CONFIGS)[Difficulty],
+    actSpeedMult: number,
+    doors: readonly DoorDef[],
+    unlockedDoorIds: ReadonlySet<string>,
+    stairs: readonly StairZone[],
+    floorLevels: readonly number[],
+    events: KeeperUpdateEvents
+  ): void {
+    const spot = this.inspectTargetSpot;
+    if (!spot) {
+      this.state = 'RETURN';
+      this.planReturnPath(unlockedDoorIds, doors, input.colliders);
+      return;
+    }
+
+    const dx = spot.exitPosition.x - this.position.x;
+    const dy = spot.exitPosition.y - this.position.y;
+    const dz = spot.exitPosition.z - this.position.z;
+    const distToExit = Math.sqrt(dx * dx + dy * dy + dz * dz);
+
+    // Phase A: Physically walk to the hiding spot's exit position (never teleport!)
+    if (distToExit > 0.75) {
+      this.animAction = 'walk';
+      this.animProgress = 0;
+      const moveSpeed = cfg.keeperPatrolSpeed * 1.15 * actSpeedMult;
+      if (this.pathIndex < this.currentPath.length) {
+        const res = this.followPath(moveSpeed, dt, input, doors, unlockedDoorIds, stairs, floorLevels, events);
+        if (res === 'blocked_locked') {
+          this.inspectTargetSpot = null;
+          this.memory.witnessedHidingSpotId = null;
+          this.state = 'RETURN';
+          this.planReturnPath(unlockedDoorIds, doors, input.colliders);
+        }
+      } else {
+        this.movePhysicalToward(spot.exitPosition, moveSpeed, dt, input, doors, unlockedDoorIds, stairs, floorLevels, events);
+      }
+      return;
+    }
+
+    // Phase B: Physically lean in, rattle, and inspect the hiding spot
+    this.currentSpeed = 0;
+    this.animAction = 'inspect_hiding';
+    this.turnToward(spot.position, dt * 6.5);
+    this.inspectPhaseTimer -= dt;
+    this.animProgress = 1 - Math.max(0, this.inspectPhaseTimer / 1.35);
+
+    if (!this.inspectChecked && this.inspectPhaseTimer <= 0.65) {
+      this.inspectChecked = true;
+      events.inspectedHidingSpotId = spot.id;
+      if (!this.memory.checkedHidingSpotIds.includes(spot.id)) {
+        this.memory.checkedHidingSpotIds.push(spot.id);
+      }
+      if (this.memory.witnessedHidingSpotId === spot.id) {
+        this.memory.witnessedHidingSpotId = null;
+      }
+
+      if (input.playerHidingSpotId === spot.id) {
+        // Caught hiding inside this exact spot!
+        events.caughtInHidingSpotId = spot.id;
+        this.inspectTargetSpot = null;
+        this.beginAttack(spot.id);
+        events.attackWindup = true;
+        return;
+      }
+    }
+
+    if (this.inspectPhaseTimer <= 0) {
+      this.inspectTargetSpot = null;
+      if (this.stateTimer > 0.8) {
+        this.state = 'SEARCH';
+      } else {
+        this.state = 'RETURN';
+        this.planReturnPath(unlockedDoorIds, doors, input.colliders);
+      }
+    }
+  }
+
+  private beginAttack(caughtSpotId: string | null): void {
+    this.state = 'ATTACK';
+    this.attackTimer = 0;
+    this.attackHitDealt = false;
+    this.attackCaughtHidingSpotId = caughtSpotId;
+    this.attackCooldown = 2.4;
+    this.currentSpeed = 0;
+    this.animAction = 'attack_windup';
+    this.animProgress = 0;
+  }
+
+  private updateAttackState(
+    dt: number,
+    input: KeeperUpdateInput,
+    distToPlayer: number,
+    dyP: number,
+    doors: readonly DoorDef[],
+    unlockedDoorIds: ReadonlySet<string>,
+    events: KeeperUpdateEvents
+  ): void {
+    this.currentSpeed = 0;
+    this.turnToward(input.playerPos, dt * 9.5);
+    this.attackTimer += dt;
+
+    if (this.attackTimer < ATTACK_WINDUP_SEC) {
+      this.animAction = 'attack_windup';
+      this.animProgress = this.attackTimer / ATTACK_WINDUP_SEC;
+      return;
+    }
+
+    if (this.attackTimer < ATTACK_WINDUP_SEC + ATTACK_STRIKE_SEC) {
+      this.animAction = 'attack_strike';
+      this.animProgress = (this.attackTimer - ATTACK_WINDUP_SEC) / ATTACK_STRIKE_SEC;
+
+      if (!this.attackHitDealt && this.animProgress >= 0.35) {
+        this.attackHitDealt = true;
+        const caughtInHiding =
+          this.attackCaughtHidingSpotId !== null &&
+          input.playerHidingSpotId === this.attackCaughtHidingSpotId;
+        const eyeFrom: Vec3 = {
+          x: this.position.x,
+          y: this.position.y + 1.45,
+          z: this.position.z,
+        };
+        const hitOpen =
+          distToPlayer <= 2.35 &&
+          Math.abs(dyP) < 1.45 &&
+          hasLineOfSight(eyeFrom, input.playerEyePos, input.colliders, input.openDoorIds);
+
+        if (caughtInHiding || hitOpen) {
+          events.attackedPlayer = true;
+        }
+      }
+      return;
+    }
+
+    if (this.attackTimer < ATTACK_TOTAL_SEC) {
+      this.animAction = 'attack_recover';
+      this.animProgress =
+        (this.attackTimer - (ATTACK_WINDUP_SEC + ATTACK_STRIKE_SEC)) / ATTACK_RECOVER_SEC;
+      return;
+    }
+
+    // Attack finished: if hit connected, return to patrol; if dodged, resume chase/lost
+    this.attackCaughtHidingSpotId = null;
+    if (this.canSeePlayer(input)) {
+      this.state = 'CHASE';
+      this.pathToPosition(input.playerPos, doors, unlockedDoorIds, input.colliders);
+    } else {
+      this.state = 'RETURN';
+      this.planReturnPath(unlockedDoorIds, doors, input.colliders);
+    }
+  }
+
+  // =========================================================================
+  // UNPREDICTABLE PATROL & LOCKED-DOOR-AWARE PATHFINDING
+  // =========================================================================
+  private planNextPatrolTarget(
+    unlockedDoorIds: ReadonlySet<string>,
+    doors: readonly DoorDef[],
+    colliders: readonly AABB[] = []
+  ): void {
+    const edgeFilter = this.makeEdgeFilter(doors, unlockedDoorIds, colliders);
+    const circuit = this.patrolCircuits[this.activeCircuitIndex] ?? this.patrolCircuits[0];
+    if (!circuit || circuit.length === 0) return;
+
+    this.patrolIndex = (this.patrolIndex + 1) % circuit.length;
+
+    // Occasionally switch floor/wing circuits at loop boundary for believable unpredictability
+    if (this.patrolIndex === 0 && this.patrolCircuits.length > 1) {
+      const basementUnlocked = unlockedDoorIds.has('door_basement');
+      const availableCircuits = basementUnlocked ? [0, 1, 2] : [0, 1];
+      const pick = availableCircuits[Math.floor(this.nextRandom() * availableCircuits.length)];
+      this.activeCircuitIndex = pick ?? 0;
+    }
+
+    const active = this.patrolCircuits[this.activeCircuitIndex] ?? circuit;
+    let targetNode = active[this.patrolIndex % active.length];
+
+    // 25% chance to take a brief unpredictable side-room detour from a patrol waypoint
+    if (this.nextRandom() < 0.25) {
+      const sideNodes = this.navGraph.getAdjacentRoomNodes(targetNode.id, edgeFilter);
+      if (sideNodes.length > 0) {
+        targetNode = sideNodes[Math.floor(this.nextRandom() * sideNodes.length)];
+      }
+    }
+
+    const path = this.navGraph.findPathBetweenPositions(
+      this.position,
+      { x: targetNode.x, y: targetNode.y, z: targetNode.z },
+      edgeFilter
+    );
+    if (path.length > 0) {
+      this.currentPath = path;
+      this.pathIndex = 0;
+    } else {
+      // Fallback to Ground circuit node if chosen wing is currently locked
+      this.activeCircuitIndex = 0;
+      const fallback = this.patrolCircuits[0][0];
+      if (fallback) {
+        this.currentPath = this.navGraph.findPathBetweenPositions(
+          this.position,
+          { x: fallback.x, y: fallback.y, z: fallback.z },
+          edgeFilter
+        );
+        this.pathIndex = 0;
+      }
+    }
+  }
+
+  private planReturnPath(
+    unlockedDoorIds: ReadonlySet<string>,
+    doors: readonly DoorDef[],
+    colliders: readonly AABB[]
+  ): void {
+    const edgeFilter = this.makeEdgeFilter(doors, unlockedDoorIds, colliders);
+    const patrolNodes = this.navGraph.getPatrolRoute();
+    let closest = patrolNodes[0] ?? this.patrolCircuits[0]?.[0];
+    let bestScore = Infinity;
+
+    for (const p of patrolNodes) {
+      const dx = p.x - this.position.x;
+      const dy = (p.y - this.position.y) * 2.2;
+      const dz = p.z - this.position.z;
+      const dSq = dx * dx + dy * dy + dz * dz;
+      if (dSq < bestScore) {
+        const testPath = this.navGraph.findPathBetweenPositions(
+          this.position,
+          { x: p.x, y: p.y, z: p.z },
+          edgeFilter
+        );
+        if (testPath.length > 0) {
+          bestScore = dSq;
+          closest = p;
+        }
+      }
+    }
+
+    if (closest) {
+      this.pathToPosition({ x: closest.x, y: closest.y, z: closest.z }, doors, unlockedDoorIds, colliders);
+    }
+  }
+
+  private handleBlockedByLockedDoor(
+    doors: readonly DoorDef[],
+    unlockedDoorIds: ReadonlySet<string>,
+    colliders: readonly AABB[]
+  ): void {
+    this.currentPath = [];
+    this.pathIndex = 0;
+    if (this.state === 'PATROL' || this.state === 'RETURN') {
+      this.planNextPatrolTarget(unlockedDoorIds, doors, colliders);
+    } else {
+      this.state = 'RETURN';
+      this.planReturnPath(unlockedDoorIds, doors, colliders);
+    }
+  }
+
+  private pathToPosition(
+    target: Vec3,
+    doors: readonly DoorDef[],
+    unlockedDoorIds: ReadonlySet<string>,
+    colliders: readonly AABB[]
+  ): void {
+    const edgeFilter = this.makeEdgeFilter(doors, unlockedDoorIds, colliders);
+    let path = this.navGraph.findPathBetweenPositions(this.position, target, edgeFilter);
+    if (path.length === 0) {
+      // Target is behind a locked door — route to the closest reachable node outside that door
+      const nearestReachable = this.navGraph.findNearestReachableNode(this.position, target, edgeFilter);
+      if (nearestReachable) {
+        path = this.navGraph.findPathBetweenPositions(
+          this.position,
+          { x: nearestReachable.x, y: nearestReachable.y, z: nearestReachable.z },
+          edgeFilter
+        );
+      }
+    }
+    if (path.length > 0) {
+      this.currentPath = path;
+      this.pathIndex = 0;
+    }
+  }
+
+  /**
+   * Filters out NavGraph edges that pass through a currently LOCKED door so the Keeper
+   * never plots impossible routes through sealed rooms (e.g. locked Guest Bedroom or Basement).
+   */
+  private makeEdgeFilter(
+    doors: readonly DoorDef[],
+    unlockedDoorIds: ReadonlySet<string>,
+    colliders: readonly AABB[]
+  ): ((from: NavNode, to: NavNode) => boolean) | undefined {
+    if (doors.length === 0 || colliders.length === 0) return undefined;
+    const lockedIds = new Set<string>();
+    for (let i = 0; i < doors.length; i++) {
+      const d = doors[i];
+      if (d.locked && !unlockedDoorIds.has(d.id)) {
+        lockedIds.add(d.id);
+      }
+    }
+    if (lockedIds.size === 0) return undefined;
+
+    const lockedColliders = colliders.filter((c) => c.doorId && lockedIds.has(c.doorId));
+    if (lockedColliders.length === 0) return undefined;
+
+    return (a: NavNode, b: NavNode) => {
+      const from: Vec3 = { x: a.x, y: a.y + 1.1, z: a.z };
+      const to: Vec3 = { x: b.x, y: b.y + 1.1, z: b.z };
+      return hasLineOfSight(from, to, lockedColliders);
+    };
+  }
+
+  // =========================================================================
+  // PHYSICAL MOVEMENT, OBSTACLE RAYCASTING & CLOSED-DOOR INTERACTION
+  // =========================================================================
+  private followPath(
+    speed: number,
+    dt: number,
+    input: KeeperUpdateInput,
+    doors: readonly DoorDef[],
+    unlockedDoorIds: ReadonlySet<string>,
+    stairs: readonly StairZone[],
+    floorLevels: readonly number[],
+    events: KeeperUpdateEvents
+  ): 'moving' | 'reached' | 'opening_door' | 'blocked_locked' {
+    if (this.pathIndex >= this.currentPath.length) {
+      this.currentSpeed = 0;
+      return 'reached';
+    }
+
+    const wp = this.currentPath[this.pathIndex];
+    const wpPos: Vec3 = { x: wp.x, y: wp.y, z: wp.z };
+    const dx = wpPos.x - this.position.x;
+    const dy = wpPos.y - this.position.y;
+    const dz = wpPos.z - this.position.z;
+    const horizDist = Math.hypot(dx, dz);
+
+    if (horizDist < 0.5 && Math.abs(dy) < 1.1) {
+      this.pathIndex++;
+      this.stuckTimer = 0;
+      if (this.pathIndex >= this.currentPath.length) {
+        this.currentSpeed = 0;
+        return 'reached';
+      }
+      return 'moving';
+    }
+
+    // Smart doorway threshold centering: if a doorway sits between Keeper and waypoint, steer through center
+    let steerTarget = wpPos;
+    const doorway = this.findDoorAlongSegment(this.position, wpPos, doors, input.colliders);
+    if (doorway) {
+      const distToDoor = Math.hypot(doorway.x - this.position.x, doorway.z - this.position.z);
+      if (distToDoor > 0.35 && distToDoor < horizDist - 0.2) {
+        steerTarget = { x: doorway.x, y: doorway.y, z: doorway.z };
+      }
+    }
+
+    return this.movePhysicalToward(
+      steerTarget,
+      speed,
+      dt,
+      input,
+      doors,
+      unlockedDoorIds,
+      stairs,
+      floorLevels,
+      events
+    );
+  }
+
+  private movePhysicalToward(
+    target: Vec3,
+    speed: number,
+    dt: number,
+    input: KeeperUpdateInput,
+    doors: readonly DoorDef[],
+    unlockedDoorIds: ReadonlySet<string>,
+    stairs: readonly StairZone[],
+    floorLevels: readonly number[],
+    events: KeeperUpdateEvents
+  ): 'moving' | 'reached' | 'opening_door' | 'blocked_locked' {
+    const dx = target.x - this.position.x;
+    const dy = target.y - this.position.y;
+    const dz = target.z - this.position.z;
+    const horizDist = Math.hypot(dx, dz);
+
+    if (horizDist < 0.05) {
+      this.currentSpeed = 0;
+      return 'reached';
+    }
+
+    const dirX = dx / horizDist;
+    const dirZ = dz / horizDist;
+
+    // 1. Forward obstacle raycast to detect closed doors BEFORE walking into them!
+    const rayOrigin: Vec3 = {
+      x: this.position.x,
+      y: this.position.y + 1.15,
+      z: this.position.z,
+    };
+    const rayDir: Vec3 = { x: dirX, y: 0, z: dirZ };
+    const obstacleHit = castObstacleRay(
+      rayOrigin,
+      rayDir,
+      Math.min(1.45, horizDist + 0.35),
+      input.colliders,
+      input.openDoorIds
+    );
+
+    if (obstacleHit?.collider.doorId) {
+      const doorId = obstacleHit.collider.doorId;
+      const door = doors.find((d) => d.id === doorId);
+      if (door && !input.openDoorIds.has(doorId)) {
+        if (door.locked && !unlockedDoorIds.has(doorId)) {
+          // Locked door! Cannot walk through — rattle & block
+          this.currentSpeed = 0;
+          this.turnToward({ x: door.x, y: door.y, z: door.z }, dt * 8);
+          if (!this.lockedDoorCooldowns.has(doorId)) {
+            events.rattledLockedDoorId = doorId;
+            this.lockedDoorCooldowns.set(doorId, 3.0);
+          }
+          return 'blocked_locked';
+        }
+        // Unlocked closed door! Stop in front and physically open it
+        const cfg = DIFFICULTY_CONFIGS[this.difficulty];
+        const chaseFactor = this.state === 'CHASE' || this.state === 'LOST' ? 0.72 : 1.0;
+        this.openingDoorId = doorId;
+        this.openingDoorDuration = Math.max(0.22, cfg.keeperDoorOpenTime * chaseFactor);
+        this.openingDoorTimer = this.openingDoorDuration;
+        this.currentSpeed = 0;
+        this.animAction = 'open_door';
+        this.animProgress = 0;
+        return 'opening_door';
+      }
+    }
+
+    // 2. Bounded physical step + solid collision resolution (never walks through walls, furniture, or closed doors)
+    const step = Math.min(horizDist, speed * dt);
+    const rawNextX = this.position.x + dirX * step;
+    const rawNextZ = this.position.z + dirZ * step;
+
+    const resolved = resolveHorizontalCollision(
+      rawNextX,
+      this.position.y,
+      rawNextZ,
+      KEEPER_RADIUS,
+      KEEPER_HEIGHT,
+      input.colliders,
+      input.openDoorIds
+    );
+
+    const actualMoved = Math.hypot(resolved.x - this.position.x, resolved.z - this.position.z);
+    this.position.x = resolved.x;
+    this.position.z = resolved.z;
+
+    // Smooth vertical elevation along stairs & floor slabs
+    if (stairs.length > 0) {
+      const targetY = sampleWalkableFloorY(
+        this.position.x,
+        this.position.y,
+        this.position.z,
+        stairs,
+        floorLevels
+      );
+      const yStep = Math.min(Math.abs(targetY - this.position.y), Math.max(3.5, speed * 1.4) * dt);
+      if (Math.abs(targetY - this.position.y) > 0.005) {
+        this.position.y += Math.sign(targetY - this.position.y) * yStep;
+      } else {
+        this.position.y = targetY;
+      }
+    } else if (Math.abs(dy) > 0.01) {
+      const yStep = Math.min(Math.abs(dy), speed * dt);
+      this.position.y += Math.sign(dy) * yStep;
+    }
+
+    this.currentSpeed = dt > 0 ? actualMoved / dt : 0;
+    this.turnToward(target, dt * (this.state === 'CHASE' ? 9.0 : 6.2));
+
+    // Guard against snagging on tight furniture corners
+    if (resolved.collided && actualMoved < step * 0.2) {
+      this.stuckTimer += dt;
+      if (this.stuckTimer > 0.65) {
+        this.stuckTimer = 0;
+        this.pathIndex = Math.min(this.currentPath.length, this.pathIndex + 1);
+      }
+    } else {
+      this.stuckTimer = Math.max(0, this.stuckTimer - dt * 2);
+    }
+
+    return 'moving';
+  }
+
+  private hasDirectObstacle(
+    from: Vec3,
+    to: Vec3,
+    colliders: readonly AABB[],
+    openDoorIds: ReadonlySet<string>
+  ): boolean {
+    const dx = to.x - from.x;
+    const dz = to.z - from.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist < 0.2) return false;
+    const origin: Vec3 = { x: from.x, y: from.y + 0.9, z: from.z };
+    const dir: Vec3 = { x: dx / dist, y: 0, z: dz / dist };
+    return castObstacleRay(origin, dir, dist - 0.3, colliders, openDoorIds) !== null;
+  }
+
+  private findDoorAlongSegment(
+    from: Vec3,
+    to: Vec3,
+    doors: readonly DoorDef[],
+    colliders: readonly AABB[]
+  ): DoorDef | null {
+    if (doors.length === 0) return null;
+    const dx = to.x - from.x;
+    const dz = to.z - from.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist < 0.6 || Math.abs(to.y - from.y) > 1.5) return null;
+
+    const hit = castObstacleRay(
+      { x: from.x, y: from.y + 1.15, z: from.z },
+      { x: dx / dist, y: 0, z: dz / dist },
+      dist,
+      colliders,
+      undefined,
+      { includeOpenDoors: true, movementOnly: true }
+    );
+    if (!hit?.collider.doorId) return null;
+    return doors.find((d) => d.id === hit.collider.doorId) ?? null;
+  }
+
+  private findSearchRoomHidingSpot(
+    spots: readonly HidingSpotDef[],
+    rooms?: readonly RoomDef[]
+  ): HidingSpotDef | null {
+    const targetRoomId = this.memory.searchTargetRoomId ?? this.lastRoomId;
+    let best: HidingSpotDef | null = null;
+    let bestDistSq = Infinity;
+
+    for (let i = 0; i < spots.length; i++) {
+      const s = spots[i];
+      if (this.memory.checkedHidingSpotIds.includes(s.id)) continue;
+      if (Math.abs(s.position.y - this.position.y) > 1.6) continue;
+
+      const spotRoomId = this.resolveRoomId(s.exitPosition, rooms);
+      const dx = s.exitPosition.x - this.position.x;
+      const dz = s.exitPosition.z - this.position.z;
+      const dSq = dx * dx + dz * dz;
+
+      const sameRoom = Boolean(targetRoomId && spotRoomId === targetRoomId);
+      if ((sameRoom && dSq < 110) || dSq < 30) {
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          best = s;
+        }
+      }
+    }
+    return best;
+  }
+
+  private resolveRoomId(pos: Vec3, rooms?: readonly RoomDef[]): string | null {
+    if (rooms) {
+      for (let i = 0; i < rooms.length; i++) {
+        const r = rooms[i];
+        if (
+          Math.abs(pos.y - r.y) < 2.2 &&
+          pos.x >= r.minX &&
+          pos.x <= r.maxX &&
+          pos.z >= r.minZ &&
+          pos.z <= r.maxZ
+        ) {
+          return r.id;
+        }
+      }
+    }
+    const nearest = this.navGraph.findNearestNode(pos);
+    return nearest?.roomId ?? null;
+  }
+
+  private turnToward(target: Vec3, maxDelta: number): void {
+    const dx = target.x - this.position.x;
+    const dz = target.z - this.position.z;
+    if (dx * dx + dz * dz < 1e-5) return;
+    const desired = Math.atan2(dx, dz);
+    let diff = desired - this.yaw;
+    while (diff > Math.PI) diff -= Math.PI * 2;
+    while (diff < -Math.PI) diff += Math.PI * 2;
+    this.yaw += Math.max(-maxDelta, Math.min(maxDelta, diff));
+  }
+
+  private nextRandom(): number {
+    this.randomSeed = (this.randomSeed * 1664525 + 1013904223) % 4294967296;
+    return this.randomSeed / 4294967296;
+  }
+}

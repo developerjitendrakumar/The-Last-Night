@@ -1,0 +1,6 @@
+{
+  "name": "The Last Night",
+  "description": "A realistic 3D first-person survival horror game set inside a four-floor abandoned mansion haunted by The Keeper.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
