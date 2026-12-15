@@ -33,6 +33,10 @@ const ATTACK_STRIKE_SEC = 0.2;
 const ATTACK_RECOVER_SEC = 0.46;
 const ATTACK_TOTAL_SEC = ATTACK_WINDUP_SEC + ATTACK_STRIKE_SEC + ATTACK_RECOVER_SEC;
 
+export const KEEPER_ATTACK_TRIGGER_RANGE = 2.75;
+export const KEEPER_ATTACK_STRIKE_RANGE = 3.45;
+export const KEEPER_ATTACK_DY_LIMIT = 1.65;
+
 export interface KeeperMemory {
   lastKnownPlayerPos: Vec3 | null;
   lastKnownPlayerRoomId: string | null;
@@ -72,6 +76,7 @@ export interface KeeperUpdateEvents {
   attackedPlayer: boolean;
   openedDoorId: string | null;
   rattledLockedDoorId: string | null;
+  openingHidingSpotId: string | null;
   inspectedHidingSpotId: string | null;
   caughtInHidingSpotId: string | null;
   lostPlayer: boolean;
@@ -119,6 +124,7 @@ export class KeeperAI {
   private inspectTargetSpot: HidingSpotDef | null = null;
   private inspectPhaseTimer = 0;
   private inspectChecked = false;
+  private inspectOpenedAnnounced = false;
   private lastRoomId: string | null = null;
 
   private randomSeed = 1337;
@@ -262,6 +268,7 @@ export class KeeperAI {
     this.inspectTargetSpot = null;
     this.inspectPhaseTimer = 0;
     this.inspectChecked = false;
+    this.inspectOpenedAnnounced = false;
     this.searchWaypoints = [];
     this.searchWaypointIndex = 0;
     this.lockedDoorCooldowns.clear();
@@ -297,6 +304,7 @@ export class KeeperAI {
     }
   ): boolean {
     if (this.state === 'STUNNED' || this.state === 'ATTACK') return false;
+    if (this.state === 'INSPECT_HIDING' && this.memory.witnessedHidingSpotId) return false;
     if (noise.intensity <= 0) return false;
 
     const cfg = DIFFICULTY_CONFIGS[this.difficulty];
@@ -415,21 +423,51 @@ export class KeeperAI {
       z: this.position.z,
     };
     const spotEye: Vec3 = { x: spot.exitPosition.x, y: spot.exitPosition.y + 1.35, z: spot.exitPosition.z };
-    const dx = spotEye.x - eyeFrom.x;
-    const dy = spotEye.y - eyeFrom.y;
-    const dz = spotEye.z - eyeFrom.z;
-    const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
-    const cfg = DIFFICULTY_CONFIGS[this.difficulty];
+    const playerEye = input.playerEyePos;
+    const targetEye = playerEye;
+    const dx = targetEye.x - eyeFrom.x;
+    const dy = targetEye.y - eyeFrom.y;
+    const dz = targetEye.z - eyeFrom.z;
+    const distToPlayer = Math.sqrt(dx * dx + dy * dy + dz * dz);
 
-    const sawEnter =
-      dist <= cfg.keeperVisionRange * 0.9 &&
-      Math.abs(dy) < 2.2 &&
+    const sdx = spotEye.x - eyeFrom.x;
+    const sdy = spotEye.y - eyeFrom.y;
+    const sdz = spotEye.z - eyeFrom.z;
+    const distToSpot = Math.sqrt(sdx * sdx + sdy * sdy + sdz * sdz);
+    const minDist = Math.min(distToPlayer, distToSpot);
+
+    const cfg = DIFFICULTY_CONFIGS[this.difficulty];
+    const inPursuit = this.state === 'CHASE' || this.state === 'LOST';
+    let maxRange = cfg.keeperVisionRange;
+    if (input.playerFlashlightOn) maxRange *= 1.2;
+    maxRange *= 1 + (input.act - 1) * 0.04;
+    if (inPursuit) maxRange *= 1.2;
+
+    if (minDist > maxRange || Math.min(Math.abs(dy), Math.abs(sdy)) >= 2.4) {
+      return false;
+    }
+
+    // Outside active pursuit or close 2.8m peripheral sixth-sense, respect vision cone
+    if (!inPursuit && minDist > 2.8) {
+      const refDx = distToPlayer <= distToSpot ? dx : sdx;
+      const refDz = distToPlayer <= distToSpot ? dz : sdz;
+      const horizLen = Math.sqrt(refDx * refDx + refDz * refDz) || 1;
+      const forwardX = Math.sin(this.yaw);
+      const forwardZ = Math.cos(this.yaw);
+      const dot = (refDx / horizLen) * forwardX + (refDz / horizLen) * forwardZ;
+      const halfFovRad = ((cfg.keeperVisionFovDeg * 0.5) * Math.PI) / 180;
+      if (dot < Math.cos(halfFovRad)) return false;
+    }
+
+    const clearLos =
+      hasLineOfSight(eyeFrom, playerEye, input.colliders, input.openDoorIds) ||
       hasLineOfSight(eyeFrom, spotEye, input.colliders, input.openDoorIds);
 
-    if (sawEnter || (this.state === 'CHASE' && dist < 5.5 && Math.abs(dy) < 1.5)) {
+    if (clearLos) {
       this.memory.witnessedHidingSpotId = spotId;
       this.memory.lastKnownPlayerPos = { ...spot.exitPosition };
       this.memory.searchTargetRoomId = this.resolveRoomId(spot.exitPosition, input.rooms);
+      this.openingDoorId = null;
       this.beginInspectHidingSpot(
         spot,
         input.doors ?? [],
@@ -462,6 +500,7 @@ export class KeeperAI {
       attackedPlayer: false,
       openedDoorId: null,
       rattledLockedDoorId: null,
+      openingHidingSpotId: null,
       inspectedHidingSpotId: null,
       caughtInHidingSpotId: null,
       lostPlayer: false,
@@ -653,11 +692,11 @@ export class KeeperAI {
         this.animAction = 'run';
         this.animProgress = 0;
 
-        // If player is within melee range with unobstructed LOS, start structured ATTACK!
+        // If player is within extended melee range with unobstructed LOS, start structured ATTACK!
         if (
           seesPlayer &&
-          distToPlayer <= 1.75 &&
-          Math.abs(dyP) < 1.35 &&
+          distToPlayer <= KEEPER_ATTACK_TRIGGER_RANGE &&
+          Math.abs(dyP) < KEEPER_ATTACK_DY_LIMIT &&
           this.attackCooldown <= 0
         ) {
           this.beginAttack(null);
@@ -879,8 +918,9 @@ export class KeeperAI {
   ): void {
     this.state = 'INSPECT_HIDING';
     this.inspectTargetSpot = spot;
-    this.inspectPhaseTimer = 1.35;
+    this.inspectPhaseTimer = 1.45;
     this.inspectChecked = false;
+    this.inspectOpenedAnnounced = false;
     this.pathToPosition(spot.exitPosition, doors, unlockedDoorIds, colliders);
   }
 
@@ -906,13 +946,19 @@ export class KeeperAI {
     const dy = spot.exitPosition.y - this.position.y;
     const dz = spot.exitPosition.z - this.position.z;
     const distToExit = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    const isWitnessed = this.memory.witnessedHidingSpotId === spot.id;
 
-    // Phase A: Physically walk to the hiding spot's exit position (never teleport!)
-    if (distToExit > 0.75) {
-      this.animAction = 'walk';
+    // Phase A: Physically walk/run to the hiding spot's exit position (never teleport!)
+    if (distToExit > 0.92) {
+      this.animAction = isWitnessed ? 'run' : 'walk';
       this.animProgress = 0;
-      const moveSpeed = cfg.keeperPatrolSpeed * 1.15 * actSpeedMult;
-      if (this.pathIndex < this.currentPath.length) {
+      const moveSpeed = (isWitnessed ? cfg.keeperChaseSpeed * 0.85 : cfg.keeperPatrolSpeed * 1.15) * actSpeedMult;
+      const canDirectReach =
+        Math.abs(dy) < 0.85 &&
+        distToExit < 7.5 &&
+        !this.hasDirectObstacle(this.position, spot.exitPosition, input.colliders, input.openDoorIds);
+
+      if (!canDirectReach && this.pathIndex < this.currentPath.length) {
         const res = this.followPath(moveSpeed, dt, input, doors, unlockedDoorIds, stairs, floorLevels, events);
         if (res === 'blocked_locked') {
           this.inspectTargetSpot = null;
@@ -926,14 +972,19 @@ export class KeeperAI {
       return;
     }
 
-    // Phase B: Physically lean in, rattle, and inspect the hiding spot
+    // Phase B: Physically wrench doors open or kneel to look under the bed
     this.currentSpeed = 0;
-    this.animAction = 'inspect_hiding';
-    this.turnToward(spot.position, dt * 6.5);
+    this.animAction = spot.type === 'under_bed' ? 'inspect_under_bed' : 'inspect_hiding';
+    this.turnToward(spot.position, dt * 7.5);
     this.inspectPhaseTimer -= dt;
-    this.animProgress = 1 - Math.max(0, this.inspectPhaseTimer / 1.35);
+    this.animProgress = Math.min(1, 1 - Math.max(0, this.inspectPhaseTimer / 1.45));
 
-    if (!this.inspectChecked && this.inspectPhaseTimer <= 0.65) {
+    if (!this.inspectOpenedAnnounced) {
+      this.inspectOpenedAnnounced = true;
+      events.openingHidingSpotId = spot.id;
+    }
+
+    if (!this.inspectChecked && this.inspectPhaseTimer <= 0.35) {
       this.inspectChecked = true;
       events.inspectedHidingSpotId = spot.id;
       if (!this.memory.checkedHidingSpotIds.includes(spot.id)) {
@@ -988,6 +1039,33 @@ export class KeeperAI {
     this.turnToward(input.playerPos, dt * 9.5);
     this.attackTimer += dt;
 
+    // Aggressive forward lunge during open-space windup/strike (collision & closed-door safe)
+    if (
+      this.attackCaughtHidingSpotId === null &&
+      this.attackTimer < ATTACK_WINDUP_SEC + ATTACK_STRIKE_SEC &&
+      distToPlayer > 1.15 &&
+      Math.abs(dyP) < KEEPER_ATTACK_DY_LIMIT
+    ) {
+      const dx = input.playerPos.x - this.position.x;
+      const dz = input.playerPos.z - this.position.z;
+      const hDist = Math.hypot(dx, dz) || 1;
+      const lungeSpeed = 2.6;
+      const step = Math.min(hDist - 1.0, lungeSpeed * dt);
+      if (step > 0.001) {
+        const resolved = resolveHorizontalCollision(
+          this.position.x + (dx / hDist) * step,
+          this.position.y,
+          this.position.z + (dz / hDist) * step,
+          KEEPER_RADIUS,
+          KEEPER_HEIGHT,
+          input.colliders,
+          input.openDoorIds
+        );
+        this.position.x = resolved.x;
+        this.position.z = resolved.z;
+      }
+    }
+
     if (this.attackTimer < ATTACK_WINDUP_SEC) {
       this.animAction = 'attack_windup';
       this.animProgress = this.attackTimer / ATTACK_WINDUP_SEC;
@@ -1009,8 +1087,8 @@ export class KeeperAI {
           z: this.position.z,
         };
         const hitOpen =
-          distToPlayer <= 2.35 &&
-          Math.abs(dyP) < 1.45 &&
+          distToPlayer <= KEEPER_ATTACK_STRIKE_RANGE &&
+          Math.abs(dyP) < KEEPER_ATTACK_DY_LIMIT &&
           hasLineOfSight(eyeFrom, input.playerEyePos, input.colliders, input.openDoorIds);
 
         if (caughtInHiding || hitOpen) {

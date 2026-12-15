@@ -479,3 +479,115 @@ test('Keeper STUNNED -> SEARCH recovery and full 4-tier difficulty scaling', () 
     assert.ok(hi.maxAttempts <= lo.maxAttempts, `${order[i + 1]} attempts <= ${order[i]}`);
   }
 });
+
+test('Keeper extended attack range triggers at ~2.5m and lunges cleanly, but never hits through closed doors', () => {
+  const bp = buildMansionBlueprint();
+  const graph = new NavGraph(bp.navNodes);
+  const openDoors = new Set<string>(['door_living_room', 'door_kitchen']);
+  const unlockedDoors = new Set<string>();
+
+  // Clear Entrance Hall corridor: Keeper at (0, 0, 5.0) facing +Z toward player at (0, 0, 7.5) => 2.5m (> old 1.75m, <= new 2.75m)
+  const keeper = new KeeperAI(graph, 'normal', { x: 0, y: 0, z: 5.0 });
+  keeper.yaw = 0;
+
+  const playerPos = { x: 0, y: 0, z: 7.5 };
+  let windupFired = false;
+  let strikeLanded = false;
+
+  for (let i = 0; i < 40; i++) {
+    const ev = keeper.update(
+      makeInput(bp, {
+        dt: 0.05,
+        playerPos,
+        openDoorIds: openDoors,
+        unlockedDoorIds: unlockedDoors,
+      })
+    );
+    if (ev.attackWindup) windupFired = true;
+    if (ev.attackedPlayer) {
+      strikeLanded = true;
+      break;
+    }
+  }
+
+  assert.equal(windupFired, true, 'Keeper should enter ATTACK windup at 2.5m extended trigger range');
+  assert.equal(strikeLanded, true, 'Keeper extended-range strike should connect in clear hallway');
+
+  // Verify closed door still blocks attack even within 2.0m
+  const doorKeeper = new KeeperAI(graph, 'normal', { x: -7.0, y: 0, z: 7.0 });
+  doorKeeper.yaw = -Math.PI / 2;
+  const blockedDoorEv = doorKeeper.update(
+    makeInput(bp, {
+      dt: 0.05,
+      playerPos: { x: -9.0, y: 0, z: 7.0 },
+      openDoorIds: new Set<string>(),
+      unlockedDoorIds: new Set<string>(),
+    })
+  );
+  assert.equal(blockedDoorEv.attackWindup, false, 'Keeper must NOT attack through a closed door');
+});
+
+test('Keeper under-bed hiding kill: visible hiding survives noise, emits openingHidingSpotId, plays inspect_under_bed, and kills', () => {
+  const bp = buildMansionBlueprint();
+  const graph = new NavGraph(bp.navNodes);
+  const openDoors = new Set<string>(['door_main_bedroom']);
+  const unlockedDoors = new Set<string>(['door_guest_bedroom']);
+
+  const bedSpot = bp.hidingSpots.find((s) => s.id === 'hide_main_bed');
+  assert.ok(bedSpot, 'Expected hide_main_bed in blueprint');
+
+  // Keeper standing in Entrance Hall / Main Bedroom doorway line of sight (~6.2m away facing -X toward bed exit (-6.2, 0, 7.3))
+  const keeper = new KeeperAI(graph, 'normal', { x: -1.8, y: 0, z: 7.3 });
+  keeper.yaw = -Math.PI / 2; // facing -X toward (-6.2, 0, 7.3)
+
+  const witnessed = keeper.notifyPlayerEnteredHiding(
+    bedSpot.id,
+    makeInput(bp, {
+      playerPos: bedSpot.exitPosition,
+      playerEyePos: { x: bedSpot.exitPosition.x, y: 1.65, z: bedSpot.exitPosition.z },
+      playerHidingSpotId: bedSpot.id,
+      openDoorIds: openDoors,
+      unlockedDoorIds: unlockedDoors,
+    })
+  );
+  assert.equal(witnessed, true, 'Keeper in clear sight should witness player diving under the bed');
+  assert.equal(keeper.state, 'INSPECT_HIDING');
+
+  // Subsequent nearby noise MUST NOT distract Keeper away from witnessed hiding kill
+  const distracted = keeper.hearNoise(
+    { x: 0, y: 0, z: 9.0, intensity: 14, source: 'walk', timestamp: 1 },
+    { colliders: bp.colliders, openDoorIds: openDoors, unlockedDoorIds: unlockedDoors, doors: bp.doors, rooms: bp.rooms }
+  );
+  assert.equal(distracted, false, 'Noise must not cancel witnessed hiding spot kill');
+  assert.equal(keeper.state, 'INSPECT_HIDING');
+
+  let openedSpotId: string | null = null;
+  let sawUnderBedAnim = false;
+  let caughtId: string | null = null;
+  let attackLanded = false;
+
+  for (let i = 0; i < 160; i++) {
+    const ev = keeper.update(
+      makeInput(bp, {
+        dt: 0.05,
+        playerPos: bedSpot.position,
+        playerEyePos: { x: bedSpot.position.x, y: 0.36, z: bedSpot.position.z },
+        playerHidingSpotId: bedSpot.id,
+        openDoorIds: openDoors,
+        unlockedDoorIds: unlockedDoors,
+      })
+    );
+    if (ev.openingHidingSpotId) openedSpotId = ev.openingHidingSpotId;
+    if (keeper.animAction === 'inspect_under_bed') sawUnderBedAnim = true;
+    if (ev.caughtInHidingSpotId) caughtId = ev.caughtInHidingSpotId;
+    if (ev.attackedPlayer) {
+      attackLanded = true;
+      break;
+    }
+  }
+
+  assert.equal(openedSpotId, bedSpot.id, 'Keeper should emit openingHidingSpotId on reaching under-bed spot');
+  assert.equal(sawUnderBedAnim, true, 'Keeper should play inspect_under_bed kneeling animation');
+  assert.equal(caughtId, bedSpot.id, 'Keeper should catch player hiding under the bed');
+  assert.equal(attackLanded, true, 'Keeper should kill player after looking under the bed');
+});

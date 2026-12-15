@@ -56,6 +56,7 @@ export interface GameUIStore {
   isCrouching: boolean;
   isHiding: boolean;
   hidingSpotName: string | null;
+  hidingSpotType: import('../game/core/types').HidingSpotDef['type'] | null;
   keeperState: KeeperState;
   keeperAlertness: number; // 0..1 proximity/danger level
   elapsedSeconds: number;
@@ -134,6 +135,7 @@ export const useGameStore = create<GameUIStore>((set, get) => ({
   isCrouching: false,
   isHiding: false,
   hidingSpotName: null,
+  hidingSpotType: null,
   keeperState: 'PATROL',
   keeperAlertness: 0,
   elapsedSeconds: 0,

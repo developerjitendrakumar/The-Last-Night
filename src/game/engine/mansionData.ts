@@ -174,7 +174,7 @@ export function buildMansionBlueprint(): MansionBlueprint {
 
   const doors: DoorDef[] = [
     // Ground Floor Doors
-    { id: 'door_guest_bedroom', name: 'Guest Bedroom Door', floor: 'ground', x: -8, y: 0, z: 7.0, width: 2.0, height: 2.8, orientation: 'ew', locked: true, requiredKeyId: 'guest_room_key', isOpen: false },
+    { id: 'door_guest_bedroom', name: 'Guest Bedroom Door', floor: 'ground', x: -8, y: 0, z: 7.0, width: 2.0, height: 2.8, orientation: 'ew', locked: true, requiredKeyId: 'guest_room_key', isOpen: false, swingDir: -1 },
     { id: 'door_main_bedroom', name: 'Main Bedroom Door', floor: 'ground', x: -4, y: 0, z: 7.0, width: 2.0, height: 2.8, orientation: 'ew', locked: false, isOpen: false },
     { id: 'door_ground_bath', name: 'Bathroom Door', floor: 'ground', x: -6, y: 0, z: 10.0, width: 1.8, height: 2.7, orientation: 'ns', locked: false, isOpen: false },
     { id: 'door_living_room', name: 'Living Room Door', floor: 'ground', x: -4, y: 0, z: 1.0, width: 2.2, height: 2.8, orientation: 'ew', locked: false, isOpen: false },
@@ -534,7 +534,7 @@ export function buildMansionBlueprint(): MansionBlueprint {
       floor: 'ground',
       position: { x: -6.2, y: 0, z: 5.5 },
       exitPosition: { x: -6.2, y: 0, z: 7.3 },
-      lookYaw: 0,
+      lookYaw: Math.PI,
     },
     {
       id: 'hide_library_closet',

@@ -40,6 +40,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   const isCrouching = useGameStore((s) => s.isCrouching);
   const isHiding = useGameStore((s) => s.isHiding);
   const hidingSpotName = useGameStore((s) => s.hidingSpotName);
+  const hidingSpotType = useGameStore((s) => s.hidingSpotType);
   const keeperAlertness = useGameStore((s) => s.keeperAlertness);
   const keeperState = useGameStore((s) => s.keeperState);
   const equippedItemId = useGameStore((s) => s.equippedItemId);
@@ -82,35 +83,67 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         />
       )}
 
-      {/* Hiding slatted louvered wardrobe doors framing a narrow shadowed peek opening */}
+      {/* Hiding framing: slatted wardrobe doors that slide open when Keeper inspects, or dark bed-frame overhang for under_bed */}
       {isHiding && (
         <div className="fixed inset-0 pointer-events-none" data-testid="hiding-overlay">
-          {/* Left louvered dark oak door leaf */}
-          <div
-            className="fixed top-0 bottom-0 left-0 w-[34%] border-r-[10px] border-[#17110d]"
-            style={{
-              background:
-                'repeating-linear-gradient(180deg, rgba(16, 11, 8, 0.97) 0px, rgba(28, 19, 14, 0.96) 11px, rgba(4, 3, 3, 0.62) 11px, rgba(4, 3, 3, 0.62) 16px)',
-              boxShadow: 'inset -24px 0 36px rgba(0, 0, 0, 0.85)',
-            }}
-          />
-          {/* Right louvered dark oak door leaf */}
-          <div
-            className="fixed top-0 bottom-0 right-0 w-[34%] border-l-[10px] border-[#17110d]"
-            style={{
-              background:
-                'repeating-linear-gradient(180deg, rgba(16, 11, 8, 0.97) 0px, rgba(28, 19, 14, 0.96) 11px, rgba(4, 3, 3, 0.62) 11px, rgba(4, 3, 3, 0.62) 16px)',
-              boxShadow: 'inset 24px 0 36px rgba(0, 0, 0, 0.85)',
-            }}
-          />
-          {/* Top & bottom wooden cabinet frame shadow */}
-          <div
-            className="fixed inset-0"
-            style={{
-              background:
-                'radial-gradient(ellipse 36% 74% at 50% 50%, rgba(0,0,0,0.06) 25%, rgba(4,5,8,0.88) 82%, rgba(2,3,5,0.98) 100%)',
-            }}
-          />
+          {hidingSpotType === 'under_bed' ? (
+            <>
+              <div
+                className="fixed top-0 left-0 right-0 h-[14%] border-b-4 border-[#1b120d]"
+                style={{
+                  background:
+                    'linear-gradient(180deg, rgba(8, 6, 5, 0.98) 0%, rgba(18, 12, 9, 0.94) 75%, rgba(12, 8, 6, 0.72) 100%)',
+                  boxShadow: '0 18px 36px rgba(0, 0, 0, 0.85)',
+                }}
+              />
+              <div
+                className="fixed inset-0"
+                style={{
+                  background:
+                    'radial-gradient(ellipse 68% 58% at 50% 56%, rgba(0,0,0,0) 35%, rgba(3,4,6,0.72) 86%, rgba(2,2,4,0.92) 100%)',
+                }}
+              />
+            </>
+          ) : (
+            <>
+              {/* Left louvered dark oak door leaf — slides wide when Keeper wrenches spot open */}
+              <div
+                className={`fixed top-0 bottom-0 left-0 w-[34%] border-r-[10px] border-[#17110d] transition-transform duration-500 ${
+                  keeperState === 'INSPECT_HIDING' || keeperState === 'ATTACK'
+                    ? '-translate-x-[88%]'
+                    : 'translate-x-0'
+                }`}
+                style={{
+                  background:
+                    'repeating-linear-gradient(180deg, rgba(16, 11, 8, 0.97) 0px, rgba(28, 19, 14, 0.96) 11px, rgba(4, 3, 3, 0.62) 11px, rgba(4, 3, 3, 0.62) 16px)',
+                  boxShadow: 'inset -24px 0 36px rgba(0, 0, 0, 0.85)',
+                }}
+              />
+              {/* Right louvered dark oak door leaf — slides wide when Keeper wrenches spot open */}
+              <div
+                className={`fixed top-0 bottom-0 right-0 w-[34%] border-l-[10px] border-[#17110d] transition-transform duration-500 ${
+                  keeperState === 'INSPECT_HIDING' || keeperState === 'ATTACK'
+                    ? 'translate-x-[88%]'
+                    : 'translate-x-0'
+                }`}
+                style={{
+                  background:
+                    'repeating-linear-gradient(180deg, rgba(16, 11, 8, 0.97) 0px, rgba(28, 19, 14, 0.96) 11px, rgba(4, 3, 3, 0.62) 11px, rgba(4, 3, 3, 0.62) 16px)',
+                  boxShadow: 'inset 24px 0 36px rgba(0, 0, 0, 0.85)',
+                }}
+              />
+              {/* Top & bottom wooden cabinet frame shadow */}
+              <div
+                className={`fixed inset-0 transition-opacity duration-500 ${
+                  keeperState === 'INSPECT_HIDING' || keeperState === 'ATTACK' ? 'opacity-30' : 'opacity-100'
+                }`}
+                style={{
+                  background:
+                    'radial-gradient(ellipse 36% 74% at 50% 50%, rgba(0,0,0,0.06) 25%, rgba(4,5,8,0.88) 82%, rgba(2,3,5,0.98) 100%)',
+                }}
+              />
+            </>
+          )}
           <div className="fixed bottom-20 left-1/2 -translate-x-1/2 text-center pointer-events-auto">
             <div className="text-xs uppercase tracking-[0.2em] text-[#c98a3c] text-shadow-horror">
               Hidden · {hidingSpotName}

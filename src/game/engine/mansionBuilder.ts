@@ -29,11 +29,23 @@ export interface StationRuntime {
   indicatorLight?: THREE.MeshStandardMaterial;
 }
 
+export interface HidingSpotRuntime {
+  def: HidingSpotDef;
+  group: THREE.Group;
+  leftDoorPivot?: THREE.Group;
+  rightDoorPivot?: THREE.Group;
+  currentOpenAmount: number;
+  targetOpenAmount: number;
+  autoCloseTimer: number;
+  hitMesh: THREE.Mesh;
+}
+
 export interface MansionSceneAssets {
   root: THREE.Group;
   doors: Map<string, DoorRuntime>;
   items: Map<string, ItemRuntime>;
   stations: Map<string, StationRuntime>;
+  hidingSpots: Map<string, HidingSpotRuntime>;
   hidingMeshes: THREE.Mesh[];
   interactableMeshes: THREE.Object3D[];
   sconceBulbs: {
@@ -1224,29 +1236,53 @@ export function buildMansionScene(
   // 7. HIDING SPOTS (Composite Wardrobes, Closets, Under-Beds, Lockers)
   // =========================================================================
   const hidingMeshes: THREE.Mesh[] = [];
+  const hidingSpots = new Map<string, HidingSpotRuntime>();
 
   const buildWardrobe = (spot: HidingSpotDef) => {
     const g = new THREE.Group();
     g.position.set(spot.position.x, spot.position.y, spot.position.z);
-    g.rotation.y = spot.lookYaw;
+    // Orient local +Z (front double doors) directly toward exitPosition into the room
+    const frontYaw = Math.atan2(
+      spot.exitPosition.x - spot.position.x,
+      spot.exitPosition.z - spot.position.z
+    );
+    g.rotation.y = frontYaw;
     const isSteel = spot.type === 'cabinet';
     const bodyMat = isSteel ? matRust : matDarkWood;
     const doorMat = isSteel ? matIron : matAgedWood;
 
-    const body = new THREE.Mesh(track(new THREE.BoxGeometry(1.45, 2.35, 0.92)), bodyMat);
-    body.position.y = 1.18;
-    const crown = new THREE.Mesh(track(new THREE.BoxGeometry(1.58, 0.14, 1.04)), doorMat);
-    crown.position.y = 2.38;
-    const dL = new THREE.Mesh(track(new THREE.BoxGeometry(0.66, 2.05, 0.06)), doorMat);
-    dL.position.set(-0.34, 1.15, 0.47);
-    const dR = new THREE.Mesh(track(new THREE.BoxGeometry(0.66, 2.05, 0.06)), doorMat);
-    dR.position.set(0.34, 1.15, 0.47);
+    // Hollow 3D cabinet shell so opening doors reveals a real interior & player sees doors swing open
+    const backPanel = new THREE.Mesh(track(new THREE.BoxGeometry(1.45, 2.35, 0.06)), bodyMat);
+    backPanel.position.set(0, 1.18, -0.43);
+    const leftSide = new THREE.Mesh(track(new THREE.BoxGeometry(0.06, 2.35, 0.92)), bodyMat);
+    leftSide.position.set(-0.7, 1.18, 0);
+    const rightSide = new THREE.Mesh(track(new THREE.BoxGeometry(0.06, 2.35, 0.92)), bodyMat);
+    rightSide.position.set(0.7, 1.18, 0);
+    const basePanel = new THREE.Mesh(track(new THREE.BoxGeometry(1.45, 0.1, 0.92)), bodyMat);
+    basePanel.position.set(0, 0.05, 0);
+    const crown = new THREE.Mesh(track(new THREE.BoxGeometry(1.58, 0.16, 1.04)), doorMat);
+    crown.position.y = 2.36;
+
     const hGeo = track(new THREE.CylinderGeometry(0.02, 0.02, 0.18, 6));
+    const doorLeafGeo = track(new THREE.BoxGeometry(0.66, 2.08, 0.06));
+
+    const leftDoorPivot = new THREE.Group();
+    leftDoorPivot.position.set(-0.67, 1.16, 0.46);
+    const dL = new THREE.Mesh(doorLeafGeo, doorMat);
+    dL.position.set(0.33, 0, 0);
     const hL = new THREE.Mesh(hGeo, matBrass);
-    hL.position.set(-0.08, 1.15, 0.52);
+    hL.position.set(0.58, 0, 0.05);
+    leftDoorPivot.add(dL, hL);
+
+    const rightDoorPivot = new THREE.Group();
+    rightDoorPivot.position.set(0.67, 1.16, 0.46);
+    const dR = new THREE.Mesh(doorLeafGeo, doorMat);
+    dR.position.set(-0.33, 0, 0);
     const hR = new THREE.Mesh(hGeo, matBrass);
-    hR.position.set(0.08, 1.15, 0.52);
-    g.add(body, crown, dL, dR, hL, hR);
+    hR.position.set(-0.58, 0, 0.05);
+    rightDoorPivot.add(dR, hR);
+
+    g.add(backPanel, leftSide, rightSide, basePanel, crown, leftDoorPivot, rightDoorPivot);
 
     const hit = new THREE.Mesh(track(new THREE.BoxGeometry(1.6, 2.4, 1.2)), matInvisibleHit);
     hit.position.y = 1.2;
@@ -1256,12 +1292,27 @@ export function buildMansionScene(
     interactableMeshes.push(hit);
     root.add(g);
     addContactShadow(spot.position.x, spot.position.y, spot.position.z, 1.0);
+
+    hidingSpots.set(spot.id, {
+      def: spot,
+      group: g,
+      leftDoorPivot,
+      rightDoorPivot,
+      currentOpenAmount: 0,
+      targetOpenAmount: 0,
+      autoCloseTimer: 0,
+      hitMesh: hit,
+    });
   };
 
   const buildHideBed = (spot: HidingSpotDef) => {
     const g = new THREE.Group();
     g.position.set(spot.position.x, spot.position.y, spot.position.z);
-    g.rotation.y = spot.lookYaw;
+    // Orient headboard against -Z wall and open under-bed foot toward exitPosition (+Z)
+    g.rotation.y = Math.atan2(
+      spot.exitPosition.x - spot.position.x,
+      spot.exitPosition.z - spot.position.z
+    );
     const postGeo = track(new THREE.CylinderGeometry(0.06, 0.07, 1.85, 8));
     for (const [px, pz] of [[-0.95, -1.1], [0.95, -1.1], [-0.95, 1.1], [0.95, 1.1]]) {
       const p = new THREE.Mesh(postGeo, matDarkWood);
@@ -1269,23 +1320,32 @@ export function buildMansionScene(
       g.add(p);
     }
     const frame = new THREE.Mesh(track(new THREE.BoxGeometry(1.96, 0.18, 2.24)), matDarkWood);
-    frame.position.y = 0.58;
+    frame.position.y = 0.74;
     const mattress = new THREE.Mesh(track(new THREE.BoxGeometry(1.86, 0.24, 2.12)), matFabric);
-    mattress.position.y = 0.78;
+    mattress.position.y = 0.94;
     const headboard = new THREE.Mesh(track(new THREE.BoxGeometry(1.98, 1.35, 0.12)), matAgedWood);
-    headboard.position.set(0, 0.95, -1.1);
+    headboard.position.set(0, 1.1, -1.1);
     const pillow = new THREE.Mesh(track(new THREE.BoxGeometry(1.1, 0.16, 0.42)), matPillow);
-    pillow.position.set(0, 0.96, -0.78);
+    pillow.position.set(0, 1.12, -0.78);
     g.add(frame, mattress, headboard, pillow);
 
-    const hit = new THREE.Mesh(track(new THREE.BoxGeometry(2.1, 1.1, 2.3)), matInvisibleHit);
-    hit.position.y = 0.55;
+    const hit = new THREE.Mesh(track(new THREE.BoxGeometry(2.1, 1.85, 2.3)), matInvisibleHit);
+    hit.position.y = 0.925;
     hit.userData = { interactKind: 'hide', id: spot.id };
     g.add(hit);
     hidingMeshes.push(hit);
     interactableMeshes.push(hit);
     root.add(g);
     addContactShadow(spot.position.x, spot.position.y, spot.position.z, 1.5);
+
+    hidingSpots.set(spot.id, {
+      def: spot,
+      group: g,
+      currentOpenAmount: 0,
+      targetOpenAmount: 0,
+      autoCloseTimer: 0,
+      hitMesh: hit,
+    });
   };
 
   for (const spot of blueprint.hidingSpots) {
@@ -2319,6 +2379,7 @@ export function buildMansionScene(
     doors,
     items,
     stations,
+    hidingSpots,
     hidingMeshes,
     interactableMeshes,
     sconceBulbs,

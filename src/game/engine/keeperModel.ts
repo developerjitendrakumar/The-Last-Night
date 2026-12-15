@@ -720,7 +720,13 @@ export class KeeperModel {
     chestPitch += breath * 0.025;
 
     // 1. Locomotion (Idle / Walk Limp / Predatory Run)
-    if (moveBlend > 0.04 && !isAttack && action !== 'open_door' && action !== 'inspect_hiding') {
+    if (
+      moveBlend > 0.04 &&
+      !isAttack &&
+      action !== 'open_door' &&
+      action !== 'inspect_hiding' &&
+      action !== 'inspect_under_bed'
+    ) {
       const s = Math.sin(this.stridePhase);
       const c = Math.cos(this.stridePhase);
       const hipAmp = (isRun ? 0.72 : 0.44) * moveBlend;
@@ -790,19 +796,52 @@ export class KeeperModel {
       rShX = -0.95 - reach * 0.35;
       rElbX = -0.35 + reach * 0.2;
       rShZ = -0.12;
-    } else if (action === 'inspect_hiding' || state === 'INSPECT_HIDING') {
-      pelvisY = 0.91;
-      spinePitch = 0.42;
-      chestPitch = 0.24;
-      headPitch = -0.28;
-      headYaw = Math.sin(time * 3.4) * 0.26;
-      headRoll = 0.16;
-      jawOpen = 0.14;
-      lShX = -1.25;
-      lElbX = -0.4;
-      const rattle = Math.sin(time * 14) * 0.12;
-      rShX = -1.05 + rattle;
+    } else if (action === 'inspect_under_bed') {
+      // Drop onto bent knees with shins grounded, bow head & shoulders below bed rail, and peer straight under the bed
+      const p = Math.max(0, Math.min(1, actionProgress));
+      const kneel = Math.min(1, p * 2.2);
+      const spotReveal = Math.max(0, (p - 0.45) / 0.55);
+      pelvisY = THREE.MathUtils.lerp(0.96, 0.36, kneel);
+      pelvisRoll = 0.03;
+      spinePitch = 0.22 + kneel * 0.96;
+      chestPitch = 0.14 + kneel * 0.3;
+      chestYaw = Math.sin(time * 2.1) * 0.1 * (1 - spotReveal);
+      headPitch = -1.16;
+      headYaw = Math.sin(time * 3.1) * 0.14 * (1 - spotReveal);
+      headRoll = 0.1;
+      jawOpen = 0.14 + spotReveal * 0.36;
+      lHipX = -1.25 * kneel;
+      rHipX = -1.18 * kneel;
+      lKneeX = 1.72 * kneel;
+      rKneeX = 1.65 * kneel;
+      // Left arm extends lantern forward under the bed frame (~0.23m floor clearance)
+      lShX = -3.02;
+      lShZ = -0.14;
+      lElbX = -0.35;
+      // Right arm braces near floor with hook poised low
+      rShX = -1.35 - spotReveal * 0.38;
+      rShZ = 0.28;
       rElbX = -0.45;
+    } else if (action === 'inspect_hiding' || state === 'INSPECT_HIDING') {
+      // Grab wardrobe/closet doors and yank them wide open, leaning face & lantern inside
+      const p = Math.max(0, Math.min(1, actionProgress));
+      const pull = Math.max(0, Math.min(1, (p - 0.12) / 0.52));
+      const pullSmooth = pull * pull * (3 - 2 * pull);
+      const leanIn = Math.max(0, Math.min(1, (p - 0.35) / 0.5));
+      pelvisY = 0.91 - leanIn * 0.04;
+      spinePitch = 0.26 + leanIn * 0.26;
+      chestPitch = 0.16 + leanIn * 0.14;
+      headPitch = -0.24;
+      headYaw = Math.sin(time * 2.8) * 0.18 * (1 - leanIn);
+      headRoll = 0.12;
+      jawOpen = 0.14 + leanIn * 0.28;
+      // Both arms reach forward to grip handles (-1.28), then yank wide apart (lShZ-, rShZ+)
+      lShX = -1.28 + pullSmooth * 0.16;
+      lShZ = -0.06 - pullSmooth * 0.56;
+      lElbX = -0.38 - pullSmooth * 0.22;
+      rShX = -1.24 + pullSmooth * 0.18;
+      rShZ = 0.08 + pullSmooth * 0.62;
+      rElbX = -0.4 - pullSmooth * 0.2;
       lKneeX = 0.32;
       rKneeX = 0.28;
       lHipX = -0.24;

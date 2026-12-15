@@ -190,6 +190,7 @@ export class GameEngine {
   // Cinematics & death transition
   private deathTimer = 0;
   private deathDuration = 1.9;
+  private deathStartEyeHeight: number = PLAYER_CONFIG.eyeOffsetStanding;
   private activeEndingCinematic: EndingId | null = null;
   private cinematicTimer = 0;
   private showcasePose: { state: KeeperState; action: KeeperAnimAction; speed: number; progress: number } | null = null;
@@ -430,6 +431,7 @@ export class GameEngine {
     this.activeEndingCinematic = null;
     this.cinematicTimer = 0;
     this.showcasePose = null;
+    this.currentPrompt = null;
 
     this.resetWorldEntitiesFromState();
     this.keeperAI.setDifficulty(difficulty);
@@ -523,6 +525,50 @@ export class GameEngine {
       this.updateFlashlight(0.016);
       this.renderer.render(this.scene, this.camera);
       this.pushHudState(true);
+      return;
+    }
+
+    if (mode === 'live_hide_wardrobe' || mode === 'live_hide_bed') {
+      const isBed = mode === 'live_hide_bed';
+      const spotId = isBed ? 'hide_main_bed' : 'hide_guest_wardrobe';
+      const spot = this.blueprint.hidingSpots.find((s) => s.id === spotId);
+      if (spot) {
+        this.puzzles.electrical_power = true;
+        this.hasFlashlight = true;
+        this.flashlightOn = true;
+        this.unlockedDoorIds.add('door_guest_bedroom');
+        this.openDoorIds.add('door_guest_bedroom');
+        this.openDoorIds.add('door_main_bedroom');
+        this.resetWorldEntitiesFromState();
+
+        // Place player standing right at the hiding spot facing it, with Keeper clearly watching from ~4.5m away
+        this.playerPos = { ...spot.exitPosition };
+        this.playerYaw = Math.atan2(
+          -(spot.position.x - spot.exitPosition.x),
+          -(spot.position.z - spot.exitPosition.z)
+        );
+        this.playerPitch = isBed ? -0.32 : -0.05;
+        this.keeperAI.resetToPatrol(
+          isBed
+            ? { x: -2.0, y: 0, z: 7.3 }
+            : { x: -9.5, y: 0, z: 7.4 }
+        );
+        this.keeperAI.yaw = -Math.PI / 2; // facing -X directly toward player & hiding spot
+        this.keeperModel.group.position.set(
+          this.keeperAI.position.x,
+          this.keeperAI.position.y,
+          this.keeperAI.position.z
+        );
+        this.keeperModel.group.rotation.y = this.keeperAI.yaw;
+        this.updateCameraTransform(0.016);
+        this.camera.updateMatrixWorld(true);
+        const focused = this.findFocusedInteractable();
+        this.currentPrompt = focused ? this.describeInteractable(focused) : null;
+        this.updatePooledLights(this.playerPos, 0.016);
+        this.updateFlashlight(0.016);
+        this.renderer.render(this.scene, this.camera);
+        this.pushHudState(true);
+      }
       return;
     }
 
@@ -624,7 +670,8 @@ export class GameEngine {
         walk: { state: 'PATROL', action: 'walk', speed: 2.2, progress: 0 },
         run: { state: 'CHASE', action: 'run', speed: 4.8, progress: 0 },
         search: { state: 'SEARCH', action: 'search', speed: 0, progress: 0.5 },
-        inspect: { state: 'INSPECT_HIDING', action: 'inspect_hiding', speed: 0, progress: 0.6 },
+        inspect: { state: 'INSPECT_HIDING', action: 'inspect_hiding', speed: 0, progress: 0.75 },
+        inspect_bed: { state: 'INSPECT_HIDING', action: 'inspect_under_bed', speed: 0, progress: 0.78 },
         attack: { state: 'ATTACK', action: 'attack_strike', speed: 0, progress: 0.55 },
       };
       const pick = poseMap[mode] ?? poseMap.idle;
@@ -978,6 +1025,11 @@ export class GameEngine {
 
     // Exit hiding if currently hiding
     if (this.hidingSpotId) {
+      const hs = this.mansion.hidingSpots.get(this.hidingSpotId);
+      if (hs) {
+        hs.targetOpenAmount = 0;
+        hs.autoCloseTimer = 0;
+      }
       this.hidingSpotId = null;
       this.playerPos = { ...this.hidingExitPos };
       this.sound.playDoor(true, false);
@@ -1065,7 +1117,7 @@ export class GameEngine {
           }
           this.openDoorIds.add(doorId);
           rt.def.isOpen = true;
-          rt.targetAngle = this.getDoorBaseAngle(rt.def) + Math.PI * 0.48;
+          rt.targetAngle = this.getDoorOpenAngle(rt.def);
           this.viewmodel?.triggerUseMotion();
           this.sound.playPuzzleSolved();
           this.emitNoise(
@@ -1127,7 +1179,7 @@ export class GameEngine {
     rt.def.isOpen = willOpen;
     if (willOpen) {
       this.openDoorIds.add(doorId);
-      rt.targetAngle = this.getDoorBaseAngle(rt.def) + Math.PI * 0.48;
+      rt.targetAngle = this.getDoorOpenAngle(rt.def);
     } else {
       this.openDoorIds.delete(doorId);
       rt.targetAngle = this.getDoorBaseAngle(rt.def);
@@ -1162,12 +1214,16 @@ export class GameEngine {
       rt.barrierGroup.visible = false;
     }
     rt.def.isOpen = true;
-    rt.targetAngle = this.getDoorBaseAngle(rt.def) + Math.PI * 0.48;
+    rt.targetAngle = this.getDoorOpenAngle(rt.def);
     this.sound.playDoor(true, false);
   }
 
   private getDoorBaseAngle(def: { orientation: 'ns' | 'ew' }): number {
     return def.orientation === 'ns' ? 0 : -Math.PI / 2;
+  }
+
+  private getDoorOpenAngle(def: { orientation: 'ns' | 'ew'; swingDir?: 1 | -1 }): number {
+    return this.getDoorBaseAngle(def) + (def.swingDir ?? 1) * Math.PI * 0.48;
   }
 
   private handleHideInteract(spotId: string): void {
@@ -1183,10 +1239,22 @@ export class GameEngine {
     this.hidingSpotId = spot.id;
     this.hidingExitPos = { ...spot.exitPosition };
     this.playerPos = { ...spot.position };
-    this.playerYaw = spot.lookYaw;
+    this.playerYaw = Math.atan2(
+      -(spot.exitPosition.x - spot.position.x),
+      -(spot.exitPosition.z - spot.position.z)
+    );
     this.playerPitch = 0;
     this.crouching = false;
+    if (spot.type === 'under_bed') {
+      this.eyeHeightCurrent = Math.min(this.eyeHeightCurrent, 0.44);
+    }
     this.sound.playDoor(false, false);
+
+    const hs = this.mansion.hidingSpots.get(spot.id);
+    if (hs) {
+      hs.targetOpenAmount = spot.type === 'under_bed' ? 0 : 0.06;
+      hs.autoCloseTimer = 0;
+    }
 
     // If The Keeper physically saw you climb into this hiding spot, he comes straight to inspect it!
     const witnessed = this.keeperAI.notifyPlayerEnteredHiding(spot.id, {
@@ -1335,11 +1403,23 @@ export class GameEngine {
     if (this.deathTimer > 0) return;
     this.deathDuration = 2.25;
     this.deathTimer = this.deathDuration;
+    this.deathStartEyeHeight = this.eyeHeightCurrent;
     this.hitstopTimer = 0.085;
     this.cameraTrauma = 1.0;
     if (this.hidingSpotId) {
-      // Pull player out of hiding spot so they face the Keeper during the strike
-      this.playerPos = { ...this.hidingExitPos };
+      const hs = this.mansion.hidingSpots.get(this.hidingSpotId);
+      if (hs) {
+        hs.targetOpenAmount = 1;
+        hs.autoCloseTimer = 2.4;
+        // Pull player toward the open threshold (~1m from Keeper) so face & hook strike frame cleanly without clipping
+        this.playerPos = {
+          x: hs.def.position.x + (hs.def.exitPosition.x - hs.def.position.x) * 0.52,
+          y: hs.def.exitPosition.y,
+          z: hs.def.position.z + (hs.def.exitPosition.z - hs.def.position.z) * 0.52,
+        };
+      } else {
+        this.playerPos = { ...this.hidingExitPos };
+      }
       this.hidingSpotId = null;
     }
     this.sound.playAttackScare();
@@ -1432,9 +1512,17 @@ export class GameEngine {
         rt.barrierGroup.visible = Boolean(rt.def.locked && !this.unlockedDoorIds.has(id));
       }
       const base = this.getDoorBaseAngle(rt.def);
-      rt.targetAngle = rt.def.isOpen ? base + Math.PI * 0.48 : base;
+      rt.targetAngle = rt.def.isOpen ? this.getDoorOpenAngle(rt.def) : base;
       rt.currentAngle = rt.targetAngle;
       rt.pivot.rotation.y = rt.currentAngle;
+    }
+
+    for (const hs of this.mansion.hidingSpots.values()) {
+      hs.currentOpenAmount = 0;
+      hs.targetOpenAmount = 0;
+      hs.autoCloseTimer = 0;
+      if (hs.leftDoorPivot) hs.leftDoorPivot.rotation.y = 0;
+      if (hs.rightDoorPivot) hs.rightDoorPivot.rotation.y = 0;
     }
 
     this.mansion.mainGateLeft.rotation.y = 0;
@@ -1550,13 +1638,14 @@ export class GameEngine {
   private scheduleNextFrame(): void {
     if (this.disposed) return;
     if (this.isSoftwareGl) {
-      this.afterDraw(() => this.tick());
+      const delayMs = this.showcasePose ? 450 : 420;
+      this.afterDraw(() => this.tick(), delayMs);
     } else {
       this.frameId = requestAnimationFrame(() => this.tick());
     }
   }
 
-  private afterDraw(cb: () => void): void {
+  private afterDraw(cb: () => void, delayMs = 420): void {
     const gl = this.renderer.getContext() as WebGL2RenderingContext;
     if (gl && typeof gl.fenceSync === 'function') {
       const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
@@ -1569,16 +1658,16 @@ export class GameEngine {
         }
         checks += 1;
         const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
-        if (state === gl.UNSIGNALED && checks < 8) {
-          this.frameId = window.setTimeout(poll, 8);
+        if (state === gl.UNSIGNALED && checks < 400) {
+          this.frameId = window.setTimeout(poll, 10);
         } else {
           if (sync) gl.deleteSync(sync);
-          this.frameId = window.setTimeout(cb, 75);
+          this.frameId = window.setTimeout(cb, delayMs);
         }
       };
-      this.frameId = window.setTimeout(poll, 8);
+      this.frameId = window.setTimeout(poll, 10);
     } else {
-      this.frameId = window.setTimeout(cb, 75);
+      this.frameId = window.setTimeout(cb, delayMs);
     }
   }
 
@@ -1587,22 +1676,35 @@ export class GameEngine {
     const now = performance.now();
     const rawDt = Math.max(0.001, (now - this.lastTimeMs) / 1000);
     this.lastTimeMs = now;
+    const maxSimStep = this.isSoftwareGl ? 0.5 : 0.05;
+    const simDt = Math.min(rawDt, maxSimStep);
     const dt = Math.min(rawDt, 0.05);
-    this.elapsedClock += dt;
+    this.elapsedClock += simDt;
 
     if (!this.contextLost) {
       const screen = useGameStore.getState().screen;
+      if (this.isSoftwareGl && this.showcasePose) {
+        // Static software-GL inspection pose already rendered; keep main thread free for captures
+        this.scheduleNextFrame();
+        return;
+      }
       if (screen === 'title') {
         this.updateTitleCamera(dt);
         this.updateEnvironmentFX(dt);
         this.renderer.render(this.scene, this.camera);
       } else if (screen === 'victory' && this.activeEndingCinematic) {
-        this.updateEndingCinematic(dt);
-        this.updateEnvironmentFX(dt);
+        this.updateEndingCinematic(simDt);
+        this.updateEnvironmentFX(simDt);
         this.renderer.render(this.scene, this.camera);
       } else if (screen === 'playing') {
-        this.updatePlaying(dt);
-        this.updateEnvironmentFX(dt);
+        let remaining = simDt;
+        while (remaining > 1e-5) {
+          const step = Math.min(0.05, remaining);
+          remaining -= step;
+          this.updatePlaying(step);
+          if (useGameStore.getState().screen !== 'playing') break;
+        }
+        this.updateEnvironmentFX(simDt);
         this.renderer.render(this.scene, this.camera);
       }
     }
@@ -1697,7 +1799,7 @@ export class GameEngine {
       // 0..0.34: Close-up lunge & hook slash | 0.34..0.75: Sideways collapse to floorboards | 0.75..1: Night card
       const collapseT = Math.max(0, Math.min(1, (progress - 0.28) / 0.52));
       const smoothFall = collapseT * collapseT * (3 - 2 * collapseT);
-      this.eyeHeightCurrent = THREE.MathUtils.lerp(PLAYER_CONFIG.eyeOffsetStanding, 0.32, smoothFall);
+      this.eyeHeightCurrent = THREE.MathUtils.lerp(this.deathStartEyeHeight, 0.32, smoothFall);
       this.playerPitch = THREE.MathUtils.lerp(0.14, 0.42, smoothFall);
       this.viewmodel?.setVisible(false);
 
@@ -1717,6 +1819,7 @@ export class GameEngine {
         });
       }
 
+      this.updateHidingSpots(dt);
       this.updateCameraTransform(dt);
       this.camera.rotation.z += smoothFall * 0.58;
       const strikeProgress = Math.min(1, progress * 2.1);
@@ -1739,6 +1842,7 @@ export class GameEngine {
       this.updatePlayerMovement(dt);
       this.updateFlashlight(dt);
       this.updateDoors(dt);
+      this.updateHidingSpots(dt);
       this.updateKeeper(dt);
     }
 
@@ -1899,8 +2003,13 @@ export class GameEngine {
   }
 
   private updateCameraTransform(dt: number): void {
+    const hidingSpot = this.hidingSpotId
+      ? this.mansion.hidingSpots.get(this.hidingSpotId)?.def
+      : undefined;
     const targetEye = this.hidingSpotId
-      ? 1.12
+      ? hidingSpot?.type === 'under_bed'
+        ? 0.34
+        : 1.12
       : this.crouching
       ? PLAYER_CONFIG.eyeOffsetCrouch
       : PLAYER_CONFIG.eyeOffsetStanding;
@@ -1995,6 +2104,25 @@ export class GameEngine {
     }
   }
 
+  private updateHidingSpots(dt: number): void {
+    const k = 1 - Math.exp(-10 * dt);
+    for (const rt of this.mansion.hidingSpots.values()) {
+      if (rt.autoCloseTimer > 0) {
+        rt.autoCloseTimer -= dt;
+        if (rt.autoCloseTimer <= 0) {
+          rt.autoCloseTimer = 0;
+          rt.targetOpenAmount = 0;
+        }
+      }
+      const diff = rt.targetOpenAmount - rt.currentOpenAmount;
+      if (Math.abs(diff) > 0.002) {
+        rt.currentOpenAmount += diff * k;
+        if (rt.leftDoorPivot) rt.leftDoorPivot.rotation.y = -1.55 * rt.currentOpenAmount;
+        if (rt.rightDoorPivot) rt.rightDoorPivot.rotation.y = 1.55 * rt.currentOpenAmount;
+      }
+    }
+  }
+
   private updateKeeper(dt: number): void {
     if (this.showcasePose) {
       this.keeperModel.setDetailLevel(true);
@@ -2075,7 +2203,7 @@ export class GameEngine {
       if (rt && !rt.def.isOpen) {
         rt.def.isOpen = true;
         this.openDoorIds.add(events.openedDoorId);
-        rt.targetAngle = this.getDoorBaseAngle(rt.def) + Math.PI * 0.48;
+        rt.targetAngle = this.getDoorOpenAngle(rt.def);
         this.sound.playKeeperDoorSound(keeperSpatial, false);
       }
     }
@@ -2138,15 +2266,50 @@ export class GameEngine {
       this.sound.playKeeperWindup();
     }
 
-    if (events.inspectedHidingSpotId) {
+    if (events.openingHidingSpotId) {
+      const hs = this.mansion.hidingSpots.get(events.openingHidingSpotId);
+      if (hs) {
+        hs.targetOpenAmount = 1;
+        hs.autoCloseTimer = this.hidingSpotId === events.openingHidingSpotId ? 0 : 1.8;
+      }
       this.sound.playHidingInspectSound(keeperSpatial);
+      if (this.hidingSpotId === events.openingHidingSpotId) {
+        const isBed = hs?.def.type === 'under_bed';
+        useGameStore.getState().showToast(
+          isBed
+            ? 'The Keeper drops to his knees and looks under the bed!'
+            : 'The Keeper grabs the doors and wrenches your hiding spot open!',
+          'danger'
+        );
+      }
+    }
+
+    // Keep player camera focused on Keeper as he tears open wardrobe or peers under bed
+    if (
+      this.hidingSpotId &&
+      this.keeperAI.state === 'INSPECT_HIDING' &&
+      this.keeperAI.getInspectTargetSpotId() === this.hidingSpotId &&
+      (this.keeperAI.animAction === 'inspect_hiding' || this.keeperAI.animAction === 'inspect_under_bed')
+    ) {
+      const kdx = this.keeperAI.position.x - this.playerPos.x;
+      const kdz = this.keeperAI.position.z - this.playerPos.z;
+      const desiredYaw = Math.atan2(-kdx, -kdz);
+      let diff = desiredYaw - this.playerYaw;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      this.playerYaw += diff * (1 - Math.exp(-8 * dt));
+      const targetPitch = this.keeperAI.animAction === 'inspect_under_bed' ? -0.02 : 0.06;
+      this.playerPitch = THREE.MathUtils.damp(this.playerPitch, targetPitch, 8, dt);
+    }
+
+    if (events.inspectedHidingSpotId) {
       if (!events.caughtInHidingSpotId && events.distanceToPlayer < 14) {
         useGameStore.getState().showToast('The Keeper wrenches open a nearby hiding spot...', 'warn');
       }
     }
 
     if (events.caughtInHidingSpotId) {
-      useGameStore.getState().showToast('The Keeper tore open your hiding spot!', 'danger');
+      useGameStore.getState().showToast('The Keeper found you inside your hiding spot!', 'danger');
     }
 
     if (events.attackedPlayer) {
@@ -2445,6 +2608,7 @@ export class GameEngine {
       isCrouching: this.crouching,
       isHiding: Boolean(this.hidingSpotId),
       hidingSpotName: hidingSpot?.name ?? null,
+      hidingSpotType: hidingSpot?.type ?? null,
       keeperState: this.keeperAI.state,
       keeperAlertness: Number(alertness.toFixed(2)),
       elapsedSeconds: Math.floor(this.runElapsedSeconds),
@@ -2458,7 +2622,7 @@ export class GameEngine {
       droppedItems: buildDroppedItemsList(this.droppedItems, this.blueprint.rooms),
     };
 
-    const sig = `${nextPatch.act}|${nextPatch.floor}|${nextPatch.roomName}|${nextPatch.objective}|${nextPatch.attemptsRemaining}|${nextPatch.stamina}|${nextPatch.flashlightOn}|${nextPatch.hasFlashlight}|${nextPatch.flashlightBattery}|${nextPatch.isCrouching}|${nextPatch.isHiding}|${nextPatch.keeperState}|${nextPatch.keeperAlertness}|${nextPatch.elapsedSeconds}|${nextPatch.equippedItemId}|${nextPatch.inventoryIds.length}|${nextPatch.prompt?.id ?? ''}:${nextPatch.prompt?.actionText ?? ''}|${nextPatch.checkpointId}|${nextPatch.droppedItems.length}`;
+    const sig = `${nextPatch.act}|${nextPatch.floor}|${nextPatch.roomName}|${nextPatch.objective}|${nextPatch.attemptsRemaining}|${nextPatch.stamina}|${nextPatch.flashlightOn}|${nextPatch.hasFlashlight}|${nextPatch.flashlightBattery}|${nextPatch.isCrouching}|${nextPatch.isHiding}|${nextPatch.hidingSpotType}|${nextPatch.keeperState}|${nextPatch.keeperAlertness}|${nextPatch.elapsedSeconds}|${nextPatch.equippedItemId}|${nextPatch.inventoryIds.length}|${nextPatch.prompt?.id ?? ''}:${nextPatch.prompt?.actionText ?? ''}|${nextPatch.checkpointId}|${nextPatch.droppedItems.length}`;
     if (force || sig !== this.lastHudSignature) {
       this.lastHudSignature = sig;
       store.syncHud(nextPatch);
@@ -2676,6 +2840,9 @@ export class GameEngine {
     this.camera.aspect = aspect;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
+    if (this.scene && !this.contextLost) {
+      this.renderer.render(this.scene, this.camera);
+    }
     useGameStore.getState().syncHud({
       isMobileTouch: detectTouchEnvironment(),
       orientation: getViewportOrientation(w, h),

@@ -42,6 +42,7 @@ export type KeeperAnimAction =
   | 'search'
   | 'open_door'
   | 'inspect_hiding'
+  | 'inspect_under_bed'
   | 'attack_windup'
   | 'attack_strike'
   | 'attack_recover'
@@ -112,6 +113,7 @@ export interface DoorDef {
   isTunnelExit?: boolean;
   isSecret?: boolean;
   barrierType?: 'boards' | 'bolted_panel';
+  swingDir?: 1 | -1;
 }
 
 export interface HidingSpotDef {
