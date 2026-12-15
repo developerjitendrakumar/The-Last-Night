@@ -32,23 +32,23 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({ onNewGame, onContinue 
   };
 
   return (
-    <div className="fixed inset-0 z-20 flex flex-col justify-between pointer-events-none">
+    <div className="fixed inset-0 z-20 flex flex-col justify-between pointer-events-none overflow-y-auto horror-scroll">
       {/* Asymmetric left scrim ensuring >= 4.5:1 contrast while keeping the right 3D mansion vista clear */}
       <div
-        className="absolute inset-0 pointer-events-none"
+        className="fixed inset-0 pointer-events-none"
         style={{
           background:
             'linear-gradient(92deg, rgba(7,9,13,0.92) 0%, rgba(7,9,13,0.72) 34%, rgba(7,9,13,0.12) 56%, rgba(7,9,13,0.0) 100%)',
         }}
       />
 
-      <main className="relative z-10 flex-1 flex items-center px-6 sm:px-12 lg:px-16">
+      <main className="relative z-10 flex-1 flex items-center px-6 sm:px-12 lg:px-16 [@media(max-height:500px)]:py-3">
         <div className="w-full max-w-md pointer-events-auto">
           {/* Bespoke inline SVG Title Lockup */}
-          <div className="mb-5">
+          <div className="mb-5 [@media(max-height:500px)]:mb-2">
             <svg
               viewBox="0 0 420 124"
-              className="w-full max-w-[380px] h-auto"
+              className="w-full max-w-[380px] [@media(max-height:500px)]:max-w-[210px] h-auto"
               role="img"
               aria-label="The Last Night"
             >
@@ -81,13 +81,13 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({ onNewGame, onContinue 
                 NIGHT
               </text>
             </svg>
-            <p className="mt-2 text-sm sm:text-[15px] tracking-wide text-[#c4bcb0] leading-relaxed">
+            <p className="mt-2 [@media(max-height:500px)]:mt-1 text-sm [@media(max-height:500px)]:text-xs sm:text-[15px] tracking-wide text-[#c4bcb0] leading-relaxed">
               Some houses don&apos;t let their guests leave.
             </p>
           </div>
 
           {/* Primary Actions */}
-          <div className="flex flex-col gap-3 mt-7">
+          <div className="flex flex-col gap-3 [@media(max-height:500px)]:gap-2 mt-7 [@media(max-height:500px)]:mt-2">
             <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
@@ -96,7 +96,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({ onNewGame, onContinue 
                   e.currentTarget.blur();
                   onNewGame(difficulty);
                 }}
-                className="px-7 py-3 bg-[#9e2a2b] hover:bg-[#b53334] active:bg-[#822122] text-[#f5efe6] font-semibold text-sm tracking-wider uppercase transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[#c98a3c] whitespace-nowrap shrink-0"
+                className="px-7 py-3 [@media(max-height:500px)]:px-5 [@media(max-height:500px)]:py-2 bg-[#9e2a2b] hover:bg-[#b53334] active:bg-[#822122] text-[#f5efe6] font-semibold text-sm tracking-wider uppercase transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[#c98a3c] whitespace-nowrap shrink-0"
               >
                 New Game
               </button>
@@ -108,7 +108,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({ onNewGame, onContinue 
                     e.currentTarget.blur();
                     onContinue();
                   }}
-                  className="px-6 py-3 bg-[#191d26] hover:bg-[#242a37] border border-[#c98a3c]/50 text-[#ede5d8] font-medium text-sm tracking-wider uppercase transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[#c98a3c] whitespace-nowrap shrink-0"
+                  className="px-6 py-3 [@media(max-height:500px)]:px-4 [@media(max-height:500px)]:py-2 bg-[#191d26] hover:bg-[#242a37] border border-[#c98a3c]/50 text-[#ede5d8] font-medium text-sm tracking-wider uppercase transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[#c98a3c] whitespace-nowrap shrink-0"
                 >
                   Continue
                 </button>
@@ -116,8 +116,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({ onNewGame, onContinue 
             </div>
 
             {/* Difficulty Segmented Selector */}
-            <div className="mt-3">
-              <div className="text-xs text-[#9a9387] mb-2">Difficulty</div>
+            <div className="mt-3 [@media(max-height:500px)]:mt-1">
+              <div className="text-xs text-[#9a9387] mb-2 [@media(max-height:500px)]:mb-1">Difficulty</div>
               <div className="grid grid-cols-4 gap-1 p-1 bg-[#11141b] border border-white/10">
                 {DIFFICULTIES.map((d) => {
                   const selected = difficulty === d;
@@ -126,7 +126,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({ onNewGame, onContinue 
                       key={d}
                       type="button"
                       onClick={() => setDifficulty(d)}
-                      className={`py-2 px-2 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                      className={`py-2 [@media(max-height:500px)]:py-1 px-2 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
                         selected
                           ? 'bg-[#2a231c] text-[#f0dec2] border border-[#c98a3c]/60'
                           : 'text-[#9a9387] hover:text-[#e6dfd3] border border-transparent'
@@ -137,11 +137,11 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({ onNewGame, onContinue 
                   );
                 })}
               </div>
-              <p className="mt-2 text-xs text-[#9a9387] leading-relaxed">{activeCfg.subtitle}</p>
+              <p className="mt-2 [@media(max-height:500px)]:mt-1 text-xs text-[#9a9387] leading-relaxed">{activeCfg.subtitle}</p>
             </div>
 
             {/* Secondary Menu Links */}
-            <div className="flex items-center gap-6 pt-3 border-t border-white/10 text-sm text-[#c4bcb0]">
+            <div className="flex items-center gap-6 pt-3 [@media(max-height:500px)]:pt-1.5 border-t border-white/10 text-sm [@media(max-height:500px)]:text-xs text-[#c4bcb0]">
               <button
                 type="button"
                 onClick={() => setSettingsOpen(true)}
@@ -166,7 +166,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({ onNewGame, onContinue 
             </div>
 
             {/* Clean unboxed campaign stats */}
-            <div className="flex items-center gap-3 pt-1 text-xs text-[#8f887d] font-mono-num">
+            <div className="flex items-center gap-3 pt-1 [@media(max-height:500px)]:pt-0 text-xs text-[#8f887d] font-mono-num">
               <span>Endings {campaignMeta.completedEndings.length}/3</span>
               <span aria-hidden="true">·</span>
               <span>Best Escape {formatBest(campaignMeta.bestTimeSeconds)}</span>
@@ -176,7 +176,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({ onNewGame, onContinue 
       </main>
 
       {/* Single flat control-hint line in bottom safe margin */}
-      <footer className="relative z-10 px-6 sm:px-12 lg:px-16 pb-5 text-xs text-[#9a9387]">
+      <footer className="relative z-10 px-6 sm:px-12 lg:px-16 pb-5 [@media(max-height:500px)]:pb-2.5 text-xs text-[#9a9387] pointer-events-auto">
         {isMobileTouch
           ? 'Left Pad Move · Right Pad Look · Tap Interact / Hide / Flashlight · Landscape Recommended'
           : 'WASD Move · Mouse Look · Shift Sprint · C Crouch · E Interact · F Flashlight · I Inventory · Esc Pause'}

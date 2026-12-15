@@ -1914,13 +1914,27 @@ export function buildMansionScene(
       const led = new THREE.Mesh(track(new THREE.SphereGeometry(0.08, 8, 8)), statusMat);
       led.position.set(0.1, 0.62, 1.05);
       g.add(crossbar, padlock, spindle, led);
+    } else if (def.id === 'secret_laboratory') {
+      const consoleBody = new THREE.Mesh(track(new THREE.BoxGeometry(0.95, 0.72, 0.24)), matIron);
+      const screen = new THREE.Mesh(
+        track(new THREE.BoxGeometry(0.68, 0.42, 0.27)),
+        track(new THREE.MeshStandardMaterial({ color: 0x162b26, emissive: 0x1a4d3e, emissiveIntensity: 0.75, roughness: 0.2 }))
+      );
+      screen.position.set(0, 0.06, -0.02);
+      const led = new THREE.Mesh(track(new THREE.SphereGeometry(0.065, 8, 8)), statusMat);
+      led.position.set(0.32, -0.22, -0.14);
+      g.add(consoleBody, screen, led);
     } else {
       const led = new THREE.Mesh(track(new THREE.SphereGeometry(0.09, 8, 8)), statusMat);
       led.position.set(0, 0.35, 0);
       g.add(led);
     }
 
-    const hitMesh = new THREE.Mesh(track(new THREE.BoxGeometry(1.8, 1.8, 1.8)), matInvisibleHit);
+    const hitGeo =
+      def.id === 'secret_laboratory'
+        ? track(new THREE.BoxGeometry(1.25, 1.35, 0.95))
+        : track(new THREE.BoxGeometry(1.8, 1.8, 1.8));
+    const hitMesh = new THREE.Mesh(hitGeo, matInvisibleHit);
     hitMesh.userData = { interactKind: def.id.startsWith('escape_') ? 'escape' : 'puzzle', id: def.id };
     g.add(hitMesh);
     interactableMeshes.push(hitMesh);

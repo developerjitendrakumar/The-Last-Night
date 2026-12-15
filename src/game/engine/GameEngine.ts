@@ -226,6 +226,7 @@ export class GameEngine {
       this.renderer = new THREE.WebGLRenderer({
         antialias: !this.isSoftwareGl && store.settings.quality !== 'low' && !store.isMobileTouch,
         powerPreference: 'high-performance',
+        preserveDrawingBuffer: this.isSoftwareGl,
       });
     } catch {
       store.setWebglError('WebGL rendering context could not be initialized on this browser.');
@@ -351,8 +352,9 @@ export class GameEngine {
     void platformAdapter.initialize();
 
     this.lastTimeMs = performance.now();
-    // Render first frame immediately so canvas is never black on initial paint
+    // Render first frame immediately so canvas is never black or under-lit on initial paint
     this.updateTitleCamera(0.016);
+    this.applyZoneAtmosphere('outdoor', 2.0);
     this.renderer.render(this.scene, this.camera);
     platformAdapter.loadingStop();
     this.scheduleNextFrame();
@@ -573,6 +575,8 @@ export class GameEngine {
     this.playerPitch = -0.06;
     this.hasFlashlight = true;
     this.flashlightOn = true;
+    const room = findRoomAt(this.playerPos, this.blueprint.rooms);
+    this.applyZoneAtmosphere(room?.floor ?? 'ground', 2.0);
     this.updateCameraTransform(0.016);
     this.updatePooledLights(this.playerPos, 0.016);
     this.updateFlashlight(0.016);
@@ -1096,6 +1100,10 @@ export class GameEngine {
       // Check puzzle requirement
       if (rt.def.requiredPuzzleId) {
         if (rt.def.requiredPuzzleId === 'archive_code' && !this.puzzles.archive_code) {
+          if (this.inventoryIds.includes('archive_key')) {
+            this.submitArchiveCode(undefined as unknown as string);
+            return;
+          }
           this.exitPointerLock();
           useGameStore.getState().setArchiveKeypadOpen(true);
           return;
@@ -1553,22 +1561,24 @@ export class GameEngine {
     if (gl && typeof gl.fenceSync === 'function') {
       const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
       gl.flush();
+      let checks = 0;
       const poll = () => {
         if (this.disposed) {
           if (sync) gl.deleteSync(sync);
           return;
         }
+        checks += 1;
         const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
-        if (state === gl.UNSIGNALED) {
-          this.frameId = window.setTimeout(poll, 5);
+        if (state === gl.UNSIGNALED && checks < 8) {
+          this.frameId = window.setTimeout(poll, 8);
         } else {
           if (sync) gl.deleteSync(sync);
-          this.frameId = window.setTimeout(cb, 80);
+          this.frameId = window.setTimeout(cb, 75);
         }
       };
-      this.frameId = window.setTimeout(poll, 5);
+      this.frameId = window.setTimeout(poll, 8);
     } else {
-      this.frameId = window.setTimeout(cb, 80);
+      this.frameId = window.setTimeout(cb, 75);
     }
   }
 
@@ -1585,15 +1595,16 @@ export class GameEngine {
       if (screen === 'title') {
         this.updateTitleCamera(dt);
         this.updateEnvironmentFX(dt);
+        this.renderer.render(this.scene, this.camera);
       } else if (screen === 'victory' && this.activeEndingCinematic) {
         this.updateEndingCinematic(dt);
         this.updateEnvironmentFX(dt);
+        this.renderer.render(this.scene, this.camera);
       } else if (screen === 'playing') {
         this.updatePlaying(dt);
         this.updateEnvironmentFX(dt);
+        this.renderer.render(this.scene, this.camera);
       }
-
-      this.renderer.render(this.scene, this.camera);
     }
 
     this.scheduleNextFrame();
@@ -2693,6 +2704,7 @@ export class GameEngine {
     window.addEventListener('orientationchange', this.onResize);
     window.addEventListener('pointerdown', this.onUserGestureUnlockAudio, { capture: true, passive: true });
     window.addEventListener('touchstart', this.onUserGestureUnlockAudio, { capture: true, passive: true });
+    window.addEventListener('keydown', this.onUserGestureUnlockAudio, { capture: true, passive: true });
     document.addEventListener('pointerlockchange', this.onPointerLockChange);
     document.addEventListener('webkitpointerlockchange', this.onPointerLockChange);
     document.addEventListener('mozpointerlockchange', this.onPointerLockChange);
@@ -2729,6 +2741,7 @@ export class GameEngine {
     window.removeEventListener('orientationchange', this.onResize);
     window.removeEventListener('pointerdown', this.onUserGestureUnlockAudio, { capture: true });
     window.removeEventListener('touchstart', this.onUserGestureUnlockAudio, { capture: true });
+    window.removeEventListener('keydown', this.onUserGestureUnlockAudio, { capture: true });
     document.removeEventListener('pointerlockchange', this.onPointerLockChange);
     document.removeEventListener('webkitpointerlockchange', this.onPointerLockChange);
     document.removeEventListener('mozpointerlockchange', this.onPointerLockChange);

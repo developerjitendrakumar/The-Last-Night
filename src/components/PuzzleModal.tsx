@@ -43,7 +43,7 @@ export const PuzzleModal: React.FC<PuzzleModalProps> = ({
 
     return (
       <div
-        className="fixed inset-0 z-40 flex flex-col justify-between p-6 sm:p-10"
+        className="fixed inset-0 z-40 flex flex-col justify-between p-6 sm:p-10 overflow-y-auto horror-scroll"
         style={{
           background:
             'radial-gradient(circle at 34% 50%, #241c13 0%, #0b0d12 52%, #040507 100%)',
@@ -187,7 +187,7 @@ export const PuzzleModal: React.FC<PuzzleModalProps> = ({
         aria-modal="true"
         aria-label={stationMeta.title}
       >
-        <div className="w-full max-w-lg bg-[#16191f] border-2 border-[#464e59] shadow-2xl">
+        <div className="w-full max-w-lg bg-[#16191f] border-2 border-[#464e59] shadow-2xl max-h-[90vh] overflow-y-auto horror-scroll">
           {/* Industrial Metal Cabinet Header with Glowing Status LEDs */}
           <div className="px-5 py-4 bg-[#0f1217] border-b border-white/10 flex items-center justify-between gap-4">
             <div>
@@ -357,7 +357,7 @@ export const PuzzleModal: React.FC<PuzzleModalProps> = ({
         aria-modal="true"
         aria-label="Locked Archive Keypad"
       >
-        <div className="w-full max-w-xs bg-[#11141b] border border-[#c98a3c]/40 p-6">
+        <div className="w-full max-w-xs bg-[#11141b] border border-[#c98a3c]/40 p-6 max-h-[90vh] overflow-y-auto horror-scroll">
           <div className="flex items-center justify-between mb-4">
             <h2 className="font-display text-base text-[#ede5d8] tracking-wider">Archive Vault Lock</h2>
             <button
@@ -424,7 +424,7 @@ export const PuzzleModal: React.FC<PuzzleModalProps> = ({
         aria-modal="true"
         aria-label={doc.name}
       >
-        <div className="w-full max-w-lg bg-[#191612] border border-[#c98a3c]/45 p-6">
+        <div className="w-full max-w-lg bg-[#191612] border border-[#c98a3c]/45 p-6 max-h-[90vh] overflow-y-auto horror-scroll">
           <div className="text-[11px] uppercase tracking-[0.16em] text-[#c98a3c]">
             Recovered Document
           </div>

@@ -926,7 +926,7 @@ export function buildMansionBlueprint(): MansionBlueprint {
       prompt: 'Inspect Laboratory Console',
       floor: 'basement',
       roomId: 'secret_laboratory',
-      position: { x: 9.2, y: -H + 1.05, z: 8.2 },
+      position: { x: 9.2, y: -H + 1.35, z: 11.65 },
     },
     {
       id: 'escape_main_gate',

@@ -31,7 +31,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
       aria-modal="true"
       aria-label="Game Paused"
     >
-      <div className="w-full max-w-sm bg-[#11141b] border border-white/15 p-6">
+      <div className="w-full max-w-sm bg-[#11141b] border border-white/15 p-6 max-h-[90vh] overflow-y-auto horror-scroll">
         <div className="text-[11px] uppercase tracking-[0.18em] text-[#c98a3c]">Paused</div>
         <h2 className="font-display text-2xl text-[#ede5d8] mt-1 tracking-wide">The Last Night</h2>
 

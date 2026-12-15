@@ -29,7 +29,7 @@ export const OutcomeModal: React.FC<OutcomeModalProps> = ({ onReplay, onMainMenu
       aria-modal="true"
       aria-label={outcome.victory ? 'Escape Complete' : 'Game Over'}
     >
-      <div className="w-full max-w-lg bg-[#10131a]/95 border border-white/15 p-6 sm:p-8">
+      <div className="w-full max-w-lg bg-[#10131a]/95 border border-white/15 p-6 sm:p-8 max-h-[90vh] overflow-y-auto horror-scroll">
         <div
           className={`text-xs uppercase tracking-[0.2em] ${
             outcome.victory ? 'text-[#c98a3c]' : 'text-[#c94747]'

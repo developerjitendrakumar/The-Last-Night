@@ -281,3 +281,63 @@ test('Ending C (Underground Tunnel) is independently completable without Breaker
   assert.equal(puzzles.generator, false, 'Ending C does not require Diesel Generator');
   assert.equal(puzzles.security_system, false, 'Ending C does not require Security Terminal');
 });
+
+test('All collectible items and puzzle stations have non-overlapping hitboxes and are unobstructed', () => {
+  const itemHitRadius = 0.58;
+
+  // 1. No two items overlap their 0.58m pickup spheres
+  for (let i = 0; i < ITEM_CATALOG.length; i++) {
+    for (let j = i + 1; j < ITEM_CATALOG.length; j++) {
+      const a = ITEM_CATALOG[i];
+      const b = ITEM_CATALOG[j];
+      const dist = Math.hypot(
+        a.initialPosition.x - b.initialPosition.x,
+        a.initialPosition.y - b.initialPosition.y,
+        a.initialPosition.z - b.initialPosition.z
+      );
+      assert.ok(
+        dist >= itemHitRadius * 2,
+        `Items ${a.id} and ${b.id} pickup hitboxes overlap (dist=${dist.toFixed(2)}m)`
+      );
+    }
+  }
+
+  // 2. No puzzle station hitMesh box engulfs or overlaps any collectible item sphere
+  for (const st of blueprint.puzzleStations) {
+    const hx = st.id === 'secret_laboratory' ? 0.625 : 0.9;
+    const hy = st.id === 'secret_laboratory' ? 0.675 : 0.9;
+    const hz = st.id === 'secret_laboratory' ? 0.475 : 0.9;
+
+    for (const item of ITEM_CATALOG) {
+      const cx = Math.max(st.position.x - hx, Math.min(item.initialPosition.x, st.position.x + hx));
+      const cy = Math.max(st.position.y - hy, Math.min(item.initialPosition.y, st.position.y + hy));
+      const cz = Math.max(st.position.z - hz, Math.min(item.initialPosition.z, st.position.z + hz));
+      const distToStation = Math.hypot(
+        item.initialPosition.x - cx,
+        item.initialPosition.y - cy,
+        item.initialPosition.z - cz
+      );
+      assert.ok(
+        distToStation >= itemHitRadius,
+        `Station ${st.id} hitbox overlaps item ${item.id} (clearance=${distToStation.toFixed(2)}m)`
+      );
+    }
+  }
+
+  // 3. No item spawns inside a vision-blocking collider
+  for (const item of ITEM_CATALOG) {
+    const { x, y, z } = item.initialPosition;
+    for (const c of blueprint.colliders) {
+      if (!c.blocksVision) continue;
+      const inside =
+        x > c.minX + 0.02 &&
+        x < c.maxX - 0.02 &&
+        y > c.minY + 0.02 &&
+        y < c.maxY - 0.02 &&
+        z > c.minZ + 0.02 &&
+        z < c.maxZ - 0.02;
+      assert.equal(inside, false, `Item ${item.id} spawns inside vision-blocking collider ${c.id}`);
+    }
+  }
+});
+
