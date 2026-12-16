@@ -2254,6 +2254,10 @@ export class GameEngine {
       room?.floor === 'basement'
     );
 
+    if (events.audioCue) {
+      this.sound.playKeeperUnpredictableCue(events.audioCue, keeperSpatial);
+    }
+
     if (events.detectedPlayer) {
       this.sound.playKeeperSpotted();
       this.cameraTrauma = Math.max(this.cameraTrauma, 0.42);

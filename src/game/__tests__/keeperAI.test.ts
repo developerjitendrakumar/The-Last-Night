@@ -591,3 +591,125 @@ test('Keeper under-bed hiding kill: visible hiding survives noise, emits opening
   assert.equal(caughtId, bedSpot.id, 'Keeper should catch player hiding under the bed');
   assert.equal(attackLanded, true, 'Keeper should kill player after looking under the bed');
 });
+
+test('Keeper patrol emits varied non-repeating unpredictable audio cues and reverses patrol direction', () => {
+  const bp = buildMansionBlueprint();
+  const graph = new NavGraph(bp.navNodes);
+  const keeper = new KeeperAI(graph, 'normal', { x: 2.1, y: 0, z: -9.8 }, 777);
+  const openDoors = new Set<string>(['door_living_room', 'door_kitchen', 'door_library']);
+  const unlockedDoors = new Set<string>();
+
+  const cueKinds = new Set<string>();
+  const cueTimes: number[] = [];
+  let prevCue: string | null = null;
+  let immediateRepeat = false;
+  let reversedCount = 0;
+
+  // Player stays safely sealed upstairs out of sight
+  const safePlayer = { x: -12, y: 4.2, z: 12 };
+  for (let i = 0; i < 900; i++) {
+    const ev = keeper.update(
+      makeInput(bp, {
+        dt: 0.05,
+        playerPos: safePlayer,
+        openDoorIds: openDoors,
+        unlockedDoorIds: unlockedDoors,
+      })
+    );
+    if (ev.openedDoorId) openDoors.add(ev.openedDoorId);
+    if (ev.patrolReversed) reversedCount++;
+    if (ev.audioCue) {
+      if (ev.audioCue === prevCue) immediateRepeat = true;
+      prevCue = ev.audioCue;
+      cueKinds.add(ev.audioCue);
+      cueTimes.push(i * 0.05);
+    }
+  }
+
+  assert.ok(cueKinds.size >= 3, `Expected varied unpredictable audio cues (>=3 types), got ${[...cueKinds].join(', ')}`);
+  assert.equal(immediateRepeat, false, 'Consecutive periodic audio cues should vary instead of repeating');
+  assert.ok(cueTimes.length >= 4, `Expected multiple audio cues over 45s patrol, got ${cueTimes.length}`);
+  assert.ok(reversedCount >= 1, 'Keeper should unpredictably reverse patrol direction during extended patrol');
+});
+
+test('Keeper dynamically inspects hiding spots during patrol & respects room heat, cooldowns, and locked doors', () => {
+  const bp = buildMansionBlueprint();
+  const graph = new NavGraph(bp.navNodes);
+  const librarySpot = bp.hidingSpots.find((s) => s.id === 'hide_library_closet');
+  assert.ok(librarySpot, 'Expected hide_library_closet');
+
+  // 1. Place Keeper in Library patrolling near hide_library_closet with warm room heat on Nightmare
+  const openDoors = new Set<string>(['door_library']);
+  const unlockedDoors = new Set<string>();
+  const keeper = new KeeperAI(
+    graph,
+    'nightmare',
+    { x: librarySpot.exitPosition.x - 1.6, y: librarySpot.exitPosition.y, z: librarySpot.exitPosition.z },
+    42
+  );
+  keeper.addRoomHeat('library', 1.2);
+  assert.ok(keeper.getRoomHeat('library') >= 1.19);
+
+  let patrolCheckStarted = false;
+  let openedSpot: string | null = null;
+  let caughtInCloset = false;
+  let killedHidden = false;
+  let emittedPreCheckCue = false;
+
+  // Player hidden inside closet (NOT witnessed entering!) — dynamic patrol check should catch them
+  for (let i = 0; i < 160; i++) {
+    const ev = keeper.update(
+      makeInput(bp, {
+        dt: 0.05,
+        playerPos: librarySpot.position,
+        playerHidingSpotId: librarySpot.id,
+        openDoorIds: openDoors,
+        unlockedDoorIds: unlockedDoors,
+      })
+    );
+    if (ev.patrolHidingCheckStarted) {
+      patrolCheckStarted = true;
+      if (ev.audioCue === 'knife_scrape' || ev.audioCue === 'heavy_exhale') {
+        emittedPreCheckCue = true;
+      }
+    }
+    if (ev.openingHidingSpotId === librarySpot.id) openedSpot = ev.openingHidingSpotId;
+    if (ev.caughtInHidingSpotId === librarySpot.id) caughtInCloset = true;
+    if (ev.attackedPlayer) {
+      killedHidden = true;
+      break;
+    }
+  }
+
+  assert.equal(patrolCheckStarted, true, 'Keeper should dynamically decide to check nearby warm hiding spot during patrol');
+  assert.equal(emittedPreCheckCue, true, 'Keeper should emit a spatial audio cue when locking onto a hiding spot');
+  assert.equal(openedSpot, librarySpot.id, 'Keeper should physically open the hiding spot doors');
+  assert.equal(caughtInCloset, true, 'Keeper should catch player hidden inside spot during patrol check');
+  assert.equal(killedHidden, true, 'Keeper should attack caught player');
+
+  // 2. Verify locked doors still prevent patrol checks across sealed rooms
+  const guestSpot = bp.hidingSpots.find((s) => s.id === 'hide_guest_wardrobe');
+  assert.ok(guestSpot);
+  const sealedKeeper = new KeeperAI(
+    graph,
+    'nightmare',
+    { x: -6.2, y: 0, z: 7.4 }, // outside locked Guest Bedroom wall
+    99
+  );
+  sealedKeeper.addRoomHeat('guest_bedroom', 1.5);
+  let checkedLockedSpot = false;
+  for (let i = 0; i < 40; i++) {
+    const ev = sealedKeeper.update(
+      makeInput(bp, {
+        dt: 0.05,
+        playerPos: guestSpot.position,
+        playerHidingSpotId: guestSpot.id,
+        openDoorIds: new Set<string>(),
+        unlockedDoorIds: new Set<string>(),
+      })
+    );
+    if (ev.openingHidingSpotId === guestSpot.id) checkedLockedSpot = true;
+  }
+  assert.equal(checkedLockedSpot, false, 'Keeper must never target a hiding spot sealed behind a locked door');
+});
+

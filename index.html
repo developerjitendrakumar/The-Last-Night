@@ -2,6 +2,57 @@
 <html lang="en" class="dark">
   <head>
     <meta charset="UTF-8" />
+    <script>
+      (function () {
+        var EXT_RE = /(?:chrome|moz|safari|safari-web)-extension:\/\//i;
+        window.addEventListener(
+          'error',
+          function (event) {
+            var src = event && event.filename ? String(event.filename) : '';
+            var stack =
+              event && event.error && typeof event.error.stack === 'string'
+                ? event.error.stack
+                : '';
+            if (EXT_RE.test(src) || EXT_RE.test(stack)) {
+              event.preventDefault();
+              event.stopImmediatePropagation();
+            }
+          },
+          true
+        );
+        window.addEventListener(
+          'unhandledrejection',
+          function (event) {
+            var reason = event && event.reason;
+            var stack =
+              reason && typeof reason.stack === 'string' ? reason.stack : String(reason || '');
+            if (EXT_RE.test(stack)) {
+              event.preventDefault();
+              event.stopImmediatePropagation();
+            }
+          },
+          true
+        );
+        try {
+          var desc =
+            Object.getOwnPropertyDescriptor(window, 'fetch') ||
+            (typeof Window !== 'undefined'
+              ? Object.getOwnPropertyDescriptor(Window.prototype, 'fetch')
+              : null);
+          if (desc && desc.get && !desc.set && desc.configurable) {
+            var getter = desc.get;
+            Object.defineProperty(window, 'fetch', {
+              get: function () {
+                return getter.call(window);
+              },
+              set: function () {},
+              enumerable: Boolean(desc.enumerable),
+              configurable: true,
+            });
+          }
+        } catch (_) {}
+      })();
+    </script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <meta name="theme-color" content="#07090d" />
     <meta name="mobile-web-app-capable" content="yes" />

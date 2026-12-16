@@ -48,6 +48,14 @@ export type KeeperAnimAction =
   | 'attack_recover'
   | 'stunned';
 
+export type KeeperAudioCueKind =
+  | 'lantern_creak'
+  | 'raspy_mutter'
+  | 'keyring_jangle'
+  | 'heavy_exhale'
+  | 'knife_scrape'
+  | 'distant_thud';
+
 export interface Vec3 {
   x: number;
   y: number;

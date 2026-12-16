@@ -6,6 +6,7 @@ import type {
   DoorDef,
   HidingSpotDef,
   KeeperAnimAction,
+  KeeperAudioCueKind,
   KeeperState,
   NavNode,
   NoiseEvent,
@@ -37,6 +38,13 @@ export const KEEPER_ATTACK_TRIGGER_RANGE = 2.75;
 export const KEEPER_ATTACK_STRIKE_RANGE = 3.45;
 export const KEEPER_ATTACK_DY_LIMIT = 1.65;
 
+export const PATROL_HIDING_CHECK_CHANCE: Record<Difficulty, number> = {
+  easy: 0.08,
+  normal: 0.18,
+  hard: 0.28,
+  nightmare: 0.42,
+};
+
 export interface KeeperMemory {
   lastKnownPlayerPos: Vec3 | null;
   lastKnownPlayerRoomId: string | null;
@@ -49,6 +57,8 @@ export interface KeeperMemory {
   searchTargetRoomId: string | null;
   checkedHidingSpotIds: string[];
   witnessedHidingSpotId: string | null;
+  roomHeat: Record<string, number>;
+  lastInspectedSpotId: string | null;
 }
 
 export interface KeeperUpdateInput {
@@ -81,6 +91,9 @@ export interface KeeperUpdateEvents {
   caughtInHidingSpotId: string | null;
   lostPlayer: boolean;
   returnedToPatrol: boolean;
+  audioCue: KeeperAudioCueKind | null;
+  patrolReversed: boolean;
+  patrolHidingCheckStarted: boolean;
   distanceToPlayer: number;
 }
 
@@ -99,10 +112,14 @@ export class KeeperAI {
   private readonly patrolCircuits: NavNode[][];
   private activeCircuitIndex = 0;
   private patrolIndex = 0;
+  private patrolDirection: 1 | -1 = 1;
+  private patrolStepCount = 0;
   private currentPath: NavNode[] = [];
   private pathIndex = 0;
 
   private stateTimer = 0;
+  private idleScanStyle: 'sweep' | 'glance_back' | 'still' = 'sweep';
+  private idleBaseYaw = 0;
   private attackTimer = 0;
   private attackHitDealt = false;
   private attackCaughtHidingSpotId: string | null = null;
@@ -117,7 +134,7 @@ export class KeeperAI {
   private openingDoorDuration = 0.6;
   private lockedDoorCooldowns = new Map<string, number>();
 
-  // Room search & hiding inspection state
+  // Room search, dynamic hiding inspection, and unpredictable audio cues
   private searchWaypoints: NavNode[] = [];
   private searchWaypointIndex = 0;
   private searchPauseTimer = 0;
@@ -125,7 +142,14 @@ export class KeeperAI {
   private inspectPhaseTimer = 0;
   private inspectChecked = false;
   private inspectOpenedAnnounced = false;
+  private inspectFromPatrol = false;
+  private hidingSpotCooldowns = new Map<string, number>();
+  private patrolSpotPassCooldowns = new Map<string, number>();
   private lastRoomId: string | null = null;
+  private observedOpenDoorIds = new Set<string>();
+  private audioCueTimer = 2.6;
+  private lastAudioCue: KeeperAudioCueKind | null = null;
+  private pendingImmediateAudioCue: KeeperAudioCueKind | null = null;
 
   private randomSeed = 1337;
 
@@ -143,6 +167,7 @@ export class KeeperAI {
       : { x: 2.1, y: 0, z: -9.8 };
     this.yaw = 0;
     this.memory = this.createEmptyMemory();
+    this.audioCueTimer = 2.0 + this.nextRandom() * 2.4;
     this.planNextPatrolTarget(new Set(), []);
   }
 
@@ -159,6 +184,8 @@ export class KeeperAI {
       searchTargetRoomId: null,
       checkedHidingSpotIds: [],
       witnessedHidingSpotId: null,
+      roomHeat: {},
+      lastInspectedSpotId: null,
     };
   }
 
@@ -246,6 +273,20 @@ export class KeeperAI {
     return this.openingDoorId;
   }
 
+  public getPatrolDirection(): 1 | -1 {
+    return this.patrolDirection;
+  }
+
+  public getRoomHeat(roomId: string): number {
+    return this.memory.roomHeat[roomId] ?? 0;
+  }
+
+  public addRoomHeat(roomId: string | null | undefined, amount: number): void {
+    if (!roomId || amount <= 0) return;
+    const next = Math.min(2.0, (this.memory.roomHeat[roomId] ?? 0) + amount);
+    this.memory.roomHeat[roomId] = next;
+  }
+
   public resetToPatrol(startPosition?: Vec3): void {
     const startNode = this.patrolCircuits[0]?.[0] ?? this.navGraph.nodes[0];
     this.position = startPosition
@@ -257,6 +298,8 @@ export class KeeperAI {
     this.animAction = 'walk';
     this.animProgress = 0;
     this.stateTimer = 0;
+    this.idleScanStyle = 'sweep';
+    this.idleBaseYaw = this.yaw;
     this.attackTimer = 0;
     this.attackHitDealt = false;
     this.attackCaughtHidingSpotId = null;
@@ -269,12 +312,20 @@ export class KeeperAI {
     this.inspectPhaseTimer = 0;
     this.inspectChecked = false;
     this.inspectOpenedAnnounced = false;
+    this.inspectFromPatrol = false;
     this.searchWaypoints = [];
     this.searchWaypointIndex = 0;
     this.lockedDoorCooldowns.clear();
+    this.hidingSpotCooldowns.clear();
+    this.patrolSpotPassCooldowns.clear();
+    this.observedOpenDoorIds.clear();
     this.memory = this.createEmptyMemory();
     this.activeCircuitIndex = 0;
     this.patrolIndex = 0;
+    this.patrolDirection = 1;
+    this.patrolStepCount = 0;
+    this.audioCueTimer = 2.0 + this.nextRandom() * 2.5;
+    this.pendingImmediateAudioCue = null;
     this.planNextPatrolTarget(new Set(), []);
   }
 
@@ -286,6 +337,7 @@ export class KeeperAI {
     this.currentSpeed = 0;
     this.openingDoorId = null;
     this.inspectTargetSpot = null;
+    this.inspectFromPatrol = false;
   }
 
   /**
@@ -330,6 +382,7 @@ export class KeeperAI {
     this.memory.lastHeardNoiseRoomId = noiseRoomId;
     this.memory.investigationTarget = { x: noise.x, y: noise.y, z: noise.z };
     this.memory.searchTargetRoomId = noiseRoomId;
+    this.addRoomHeat(noiseRoomId, noise.source === 'sprint' || noise.source === 'drop' || noise.source === 'mechanism' ? 0.8 : 0.48);
 
     // If actively chasing with clear vision, keep chasing; if LOST/SEARCH/INSPECT/PATROL/IDLE/RETURN, react!
     if (this.state === 'CHASE') {
@@ -347,16 +400,19 @@ export class KeeperAI {
     const colliders = context?.colliders ?? [];
 
     this.inspectTargetSpot = null;
+    this.inspectFromPatrol = false;
     this.openingDoorId = null;
 
     if (loudOrClose) {
       this.state = 'INVESTIGATE';
       this.stateTimer = 0;
+      this.pendingImmediateAudioCue = 'heavy_exhale';
       this.pathToPosition(this.memory.investigationTarget, doors, unlocked, colliders);
     } else {
       this.state = 'SUSPICIOUS';
       this.stateTimer = 0.95;
       this.currentSpeed = 0;
+      this.pendingImmediateAudioCue = 'raspy_mutter';
       this.pathToPosition(this.memory.investigationTarget, doors, unlocked, colliders);
     }
 
@@ -466,8 +522,12 @@ export class KeeperAI {
     if (clearLos) {
       this.memory.witnessedHidingSpotId = spotId;
       this.memory.lastKnownPlayerPos = { ...spot.exitPosition };
-      this.memory.searchTargetRoomId = this.resolveRoomId(spot.exitPosition, input.rooms);
+      const spotRoomId = this.resolveRoomId(spot.exitPosition, input.rooms);
+      this.memory.searchTargetRoomId = spotRoomId;
+      this.addRoomHeat(spotRoomId, 1.0);
       this.openingDoorId = null;
+      this.inspectFromPatrol = false;
+      this.pendingImmediateAudioCue = 'knife_scrape';
       this.beginInspectHidingSpot(
         spot,
         input.doors ?? [],
@@ -505,6 +565,9 @@ export class KeeperAI {
       caughtInHidingSpotId: null,
       lostPlayer: false,
       returnedToPatrol: false,
+      audioCue: null,
+      patrolReversed: false,
+      patrolHidingCheckStarted: false,
       distanceToPlayer: distToPlayer,
     };
 
@@ -515,9 +578,43 @@ export class KeeperAI {
       if (cd - dt <= 0) this.lockedDoorCooldowns.delete(dId);
       else this.lockedDoorCooldowns.set(dId, cd - dt);
     }
+    for (const [sId, cd] of this.hidingSpotCooldowns) {
+      if (cd - dt <= 0) {
+        this.hidingSpotCooldowns.delete(sId);
+        this.memory.checkedHidingSpotIds = this.memory.checkedHidingSpotIds.filter((id) => id !== sId);
+      } else {
+        this.hidingSpotCooldowns.set(sId, cd - dt);
+      }
+    }
+    for (const [sId, cd] of this.patrolSpotPassCooldowns) {
+      if (cd - dt <= 0) this.patrolSpotPassCooldowns.delete(sId);
+      else this.patrolSpotPassCooldowns.set(sId, cd - dt);
+    }
+    for (const rId of Object.keys(this.memory.roomHeat)) {
+      const next = this.memory.roomHeat[rId] - 0.022 * dt;
+      if (next <= 0.01) delete this.memory.roomHeat[rId];
+      else this.memory.roomHeat[rId] = next;
+    }
 
     const currentRoom = this.resolveRoomId(this.position, input.rooms);
     if (currentRoom) this.lastRoomId = currentRoom;
+
+    // Notice newly opened doors in immediate vicinity while patrolling/searching -> warm room heat
+    for (let i = 0; i < doors.length; i++) {
+      const d = doors[i];
+      if (!input.openDoorIds.has(d.id)) {
+        this.observedOpenDoorIds.delete(d.id);
+        continue;
+      }
+      if (!this.observedOpenDoorIds.has(d.id)) {
+        const doorDist = Math.hypot(d.x - this.position.x, d.z - this.position.z);
+        if (doorDist <= 6.5 && Math.abs(d.y - this.position.y) < 1.8) {
+          this.observedOpenDoorIds.add(d.id);
+          const nearRoom = this.resolveRoomId({ x: d.x, y: d.y, z: d.z }, input.rooms);
+          this.addRoomHeat(nearRoom, 0.28);
+        }
+      }
+    }
 
     // 1. Handle STUNNED state
     if (this.state === 'STUNNED') {
@@ -543,6 +640,7 @@ export class KeeperAI {
       this.memory.lastKnownPlayerPos = { ...input.playerPos };
       this.memory.lastKnownPlayerRoomId = this.resolveRoomId(input.playerPos, input.rooms);
       this.memory.searchTargetRoomId = this.memory.lastKnownPlayerRoomId;
+      this.addRoomHeat(this.memory.lastKnownPlayerRoomId, Math.min(0.45, dt * 1.8));
       this.memory.timeSinceLastDetection = 0;
       this.losGraceTimer = 0.55;
 
@@ -564,6 +662,7 @@ export class KeeperAI {
           this.state = 'CHASE';
           this.openingDoorId = null;
           this.inspectTargetSpot = null;
+          this.inspectFromPatrol = false;
           this.pathToPosition(input.playerPos, doors, unlockedDoorIds, input.colliders);
           this.repathTimer = 0.4;
         }
@@ -571,6 +670,7 @@ export class KeeperAI {
         events.suspiciousAlert = true;
         this.state = 'SUSPICIOUS';
         this.stateTimer = 0.85;
+        this.pendingImmediateAudioCue = 'heavy_exhale';
         this.memory.investigationTarget = { ...input.playerPos };
         this.pathToPosition(input.playerPos, doors, unlockedDoorIds, input.colliders);
       }
@@ -603,6 +703,7 @@ export class KeeperAI {
         this.animProgress = 1 - Math.max(0, this.openingDoorTimer / Math.max(0.05, this.openingDoorDuration));
         if (this.openingDoorTimer <= 0) {
           events.openedDoorId = door.id;
+          this.observedOpenDoorIds.add(door.id);
           this.openingDoorId = null;
           this.openingDoorTimer = 0;
         }
@@ -617,25 +718,55 @@ export class KeeperAI {
         this.animAction = 'idle';
         this.animProgress = 0;
         this.stateTimer -= dt;
-        // Subtle listening scan while idling
-        this.yaw += Math.sin(this.stateTimer * 1.4) * dt * 0.28;
+
+        // Unpredictable listening scan: sweep, glance over shoulder, or hold eerie stillness
+        if (this.idleScanStyle === 'glance_back') {
+          const phase = Math.sin(this.stateTimer * 2.3);
+          const targetYaw = this.idleBaseYaw + phase * 2.05;
+          let diff = targetYaw - this.yaw;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          this.yaw += Math.max(-dt * 2.8, Math.min(dt * 2.8, diff));
+        } else if (this.idleScanStyle === 'still') {
+          this.yaw += Math.sin(this.stateTimer * 4.2) * dt * 0.08;
+        } else {
+          this.yaw += Math.sin(this.stateTimer * 1.45) * dt * 0.42;
+        }
+
         if (this.stateTimer <= 0) {
+          if (this.tryPatrolDynamicHidingCheck(input, doors, unlockedDoorIds, events)) {
+            break;
+          }
           this.state = 'PATROL';
-          this.planNextPatrolTarget(unlockedDoorIds, doors, input.colliders);
+          const reversed = this.planNextPatrolTarget(unlockedDoorIds, doors, input.colliders);
+          if (reversed) events.patrolReversed = true;
         }
         break;
       }
 
       case 'PATROL': {
+        if (this.tryPatrolDynamicHidingCheck(input, doors, unlockedDoorIds, events)) {
+          break;
+        }
         const speed = cfg.keeperPatrolSpeed * actSpeedMult;
         this.animAction = 'walk';
         this.animProgress = 0;
         const stepRes = this.followPath(speed, dt, input, doors, unlockedDoorIds, stairs, floorLevels, events);
         if (stepRes === 'reached') {
           this.state = 'IDLE';
-          this.stateTimer = 1.2 + this.nextRandom() * 1.4;
+          this.idleBaseYaw = this.yaw;
+          const styleRoll = this.nextRandom();
+          this.idleScanStyle = styleRoll < 0.28 ? 'glance_back' : styleRoll < 0.46 ? 'still' : 'sweep';
+          this.stateTimer =
+            this.idleScanStyle === 'still'
+              ? 0.8 + this.nextRandom() * 0.8
+              : 1.05 + this.nextRandom() * 1.75;
           this.currentSpeed = 0;
           this.animAction = 'idle';
+          if (this.nextRandom() < 0.36) {
+            this.pendingImmediateAudioCue =
+              this.idleScanStyle === 'glance_back' ? 'keyring_jangle' : 'raspy_mutter';
+          }
         } else if (stepRes === 'blocked_locked') {
           this.handleBlockedByLockedDoor(doors, unlockedDoorIds, input.colliders);
         }
@@ -773,6 +904,9 @@ export class KeeperAI {
       }
     }
 
+    // Emit periodic or state-triggered unpredictable spatialized Keeper audio cues
+    this.stepAudioCue(dt, events);
+
     return events;
   }
 
@@ -812,8 +946,11 @@ export class KeeperAI {
         if (this.memory.searchedNodeIds.length > 14) this.memory.searchedNodeIds.shift();
       }
       const neighbors = this.navGraph.getAdjacentRoomNodes(curNode.id, edgeFilter);
-      // Prefer an unsearched adjacent room node so the Keeper checks connected doorways
+      // Prefer warmer or unsearched adjacent room nodes so the Keeper checks connected doorways intelligently
       neighbors.sort((a, b) => {
+        const aHeat = this.memory.roomHeat[a.roomId] ?? 0;
+        const bHeat = this.memory.roomHeat[b.roomId] ?? 0;
+        if (Math.abs(bHeat - aHeat) > 0.15) return bHeat - aHeat;
         const aSeen = this.memory.searchedNodeIds.includes(a.id) ? 1 : 0;
         const bSeen = this.memory.searchedNodeIds.includes(b.id) ? 1 : 0;
         return aSeen - bSeen;
@@ -848,17 +985,29 @@ export class KeeperAI {
     if (this.memory.witnessedHidingSpotId) {
       const witnessed = input.hidingSpots.find((s) => s.id === this.memory.witnessedHidingSpotId);
       if (witnessed) {
+        this.inspectFromPatrol = false;
         this.beginInspectHidingSpot(witnessed, doors, unlockedDoorIds, input.colliders);
         return;
       }
     }
 
-    // 2. Check if there is an unchecked hiding spot in the room currently being searched
-    const candidateSpot = this.findSearchRoomHidingSpot(input.hidingSpots, input.rooms);
-    if (candidateSpot && this.searchPauseTimer <= 0.45) {
-      this.memory.checkedHidingSpotIds.push(candidateSpot.id);
-      if (this.memory.checkedHidingSpotIds.length > 8) this.memory.checkedHidingSpotIds.shift();
-      if (this.nextRandom() < cfg.keeperHidingCheckChance) {
+    // 2. Dynamically check highest-priority unchecked hiding spot in the room/trail being searched
+    const candidateSpot = this.findSearchRoomHidingSpot(
+      input.hidingSpots,
+      input.rooms,
+      doors,
+      unlockedDoorIds,
+      input.colliders
+    );
+    if (candidateSpot && this.searchPauseTimer <= 0.65) {
+      this.markHidingSpotChecked(candidateSpot.id);
+      const spotRoom = this.resolveRoomId(candidateSpot.exitPosition, input.rooms);
+      const roomHeat = spotRoom ? this.memory.roomHeat[spotRoom] ?? 0 : 0;
+      const checkChance = Math.min(0.95, cfg.keeperHidingCheckChance + roomHeat * 0.2);
+      if (this.nextRandom() < checkChance) {
+        this.inspectFromPatrol = false;
+        this.pendingImmediateAudioCue =
+          candidateSpot.type === 'under_bed' ? 'heavy_exhale' : 'knife_scrape';
         this.beginInspectHidingSpot(candidateSpot, doors, unlockedDoorIds, input.colliders);
         return;
       }
@@ -987,9 +1136,8 @@ export class KeeperAI {
     if (!this.inspectChecked && this.inspectPhaseTimer <= 0.35) {
       this.inspectChecked = true;
       events.inspectedHidingSpotId = spot.id;
-      if (!this.memory.checkedHidingSpotIds.includes(spot.id)) {
-        this.memory.checkedHidingSpotIds.push(spot.id);
-      }
+      this.memory.lastInspectedSpotId = spot.id;
+      this.markHidingSpotChecked(spot.id);
       if (this.memory.witnessedHidingSpotId === spot.id) {
         this.memory.witnessedHidingSpotId = null;
       }
@@ -998,6 +1146,7 @@ export class KeeperAI {
         // Caught hiding inside this exact spot!
         events.caughtInHidingSpotId = spot.id;
         this.inspectTargetSpot = null;
+        this.inspectFromPatrol = false;
         this.beginAttack(spot.id);
         events.attackWindup = true;
         return;
@@ -1006,7 +1155,11 @@ export class KeeperAI {
 
     if (this.inspectPhaseTimer <= 0) {
       this.inspectTargetSpot = null;
-      if (this.stateTimer > 0.8) {
+      if (this.inspectFromPatrol) {
+        this.inspectFromPatrol = false;
+        this.state = 'PATROL';
+        this.planNextPatrolTarget(unlockedDoorIds, doors, input.colliders);
+      } else if (this.stateTimer > 0.8) {
         this.state = 'SEARCH';
       } else {
         this.state = 'RETURN';
@@ -1117,34 +1270,198 @@ export class KeeperAI {
   }
 
   // =========================================================================
-  // UNPREDICTABLE PATROL & LOCKED-DOOR-AWARE PATHFINDING
+  // UNPREDICTABLE PATROL, AUDIO CUES & LOCKED-DOOR-AWARE PATHFINDING
   // =========================================================================
+  private stepAudioCue(dt: number, events: KeeperUpdateEvents): void {
+    if (this.pendingImmediateAudioCue) {
+      this.flushPendingAudioCue(events);
+      return;
+    }
+
+    const cadenceMult =
+      this.state === 'SEARCH' ||
+      this.state === 'SUSPICIOUS' ||
+      this.state === 'INSPECT_HIDING' ||
+      this.state === 'LOST'
+        ? 1.4
+        : this.state === 'INVESTIGATE'
+        ? 1.22
+        : 1.0;
+
+    this.audioCueTimer -= dt * cadenceMult;
+    if (this.audioCueTimer > 0) return;
+
+    this.audioCueTimer = this.computeNextAudioCueDelay();
+    const pool = this.getAudioCuePoolForState();
+    if (pool.length === 0) return;
+
+    let candidate = pool[Math.floor(this.nextRandom() * pool.length)];
+    if (candidate === this.lastAudioCue && pool.length > 1) {
+      const alt = pool.filter((c) => c !== this.lastAudioCue);
+      candidate = alt[Math.floor(this.nextRandom() * alt.length)];
+    }
+    this.lastAudioCue = candidate;
+    events.audioCue = candidate;
+  }
+
+  private flushPendingAudioCue(events: KeeperUpdateEvents): void {
+    if (!this.pendingImmediateAudioCue || events.audioCue) return;
+    let cue = this.pendingImmediateAudioCue;
+    this.pendingImmediateAudioCue = null;
+    if (cue === this.lastAudioCue) {
+      if (this.state === 'INSPECT_HIDING') {
+        cue = cue === 'knife_scrape' ? 'heavy_exhale' : 'knife_scrape';
+      } else {
+        const pool = this.getAudioCuePoolForState().filter((c) => c !== this.lastAudioCue);
+        if (pool.length > 0) {
+          cue = pool[Math.floor(this.nextRandom() * pool.length)];
+        }
+      }
+    }
+    this.lastAudioCue = cue;
+    this.audioCueTimer = this.computeNextAudioCueDelay();
+    events.audioCue = cue;
+  }
+
+  private computeNextAudioCueDelay(): number {
+    // Irregular intervals (3.4s - 8.6s base) so audio tells never feel rhythmic or metronomic
+    return 3.4 + this.nextRandom() * 3.1 + this.nextRandom() * 2.1;
+  }
+
+  private getAudioCuePoolForState(): KeeperAudioCueKind[] {
+    switch (this.state) {
+      case 'IDLE':
+        return ['raspy_mutter', 'heavy_exhale', 'keyring_jangle', 'lantern_creak'];
+      case 'SUSPICIOUS':
+      case 'INVESTIGATE':
+        return ['heavy_exhale', 'knife_scrape', 'keyring_jangle', 'raspy_mutter'];
+      case 'SEARCH':
+      case 'LOST':
+        return ['knife_scrape', 'heavy_exhale', 'raspy_mutter', 'lantern_creak'];
+      case 'INSPECT_HIDING':
+        return ['knife_scrape', 'heavy_exhale', 'keyring_jangle'];
+      case 'RETURN':
+        return ['raspy_mutter', 'lantern_creak', 'distant_thud'];
+      case 'CHASE':
+        return ['heavy_exhale', 'knife_scrape'];
+      case 'PATROL':
+      default:
+        return ['lantern_creak', 'raspy_mutter', 'keyring_jangle', 'distant_thud', 'heavy_exhale'];
+    }
+  }
+
+  private markHidingSpotChecked(spotId: string): void {
+    const cooldownByDiff: Record<Difficulty, number> = {
+      easy: 38,
+      normal: 30,
+      hard: 22,
+      nightmare: 15,
+    };
+    this.hidingSpotCooldowns.set(spotId, cooldownByDiff[this.difficulty]);
+    if (!this.memory.checkedHidingSpotIds.includes(spotId)) {
+      this.memory.checkedHidingSpotIds.push(spotId);
+    }
+  }
+
+  private tryPatrolDynamicHidingCheck(
+    input: KeeperUpdateInput,
+    doors: readonly DoorDef[],
+    unlockedDoorIds: ReadonlySet<string>,
+    events: KeeperUpdateEvents
+  ): boolean {
+    if (this.patrolStepCount < 1 || this.inspectTargetSpot) return false;
+    const edgeFilter = this.makeEdgeFilter(doors, unlockedDoorIds, input.colliders);
+    let candidate: HidingSpotDef | null = null;
+    let bestDistSq = Infinity;
+
+    for (let i = 0; i < input.hidingSpots.length; i++) {
+      const s = input.hidingSpots[i];
+      if (s.id === this.memory.lastInspectedSpotId) continue;
+      if (this.hidingSpotCooldowns.has(s.id) || this.patrolSpotPassCooldowns.has(s.id)) continue;
+      if (Math.abs(s.exitPosition.y - this.position.y) > 1.55) continue;
+
+      const dx = s.exitPosition.x - this.position.x;
+      const dz = s.exitPosition.z - this.position.z;
+      const dSq = dx * dx + dz * dz;
+      if (dSq > 28) continue; // within ~5.3m patrol suspicion range
+
+      // Must be genuinely reachable without crossing locked doors
+      const path = this.navGraph.findPathBetweenPositions(this.position, s.exitPosition, edgeFilter);
+      if (path.length === 0) continue;
+
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        candidate = s;
+      }
+    }
+
+    if (!candidate) return false;
+    // Roll once per room pass so patrolling never spams evaluations every frame
+    this.patrolSpotPassCooldowns.set(candidate.id, 11.5);
+
+    const spotRoomId = this.resolveRoomId(candidate.exitPosition, input.rooms);
+    const heat = spotRoomId ? this.memory.roomHeat[spotRoomId] ?? 0 : 0;
+    const chance = Math.min(
+      0.78,
+      PATROL_HIDING_CHECK_CHANCE[this.difficulty] + Math.min(0.28, heat * 0.34)
+    );
+
+    if (this.nextRandom() < chance) {
+      this.inspectFromPatrol = true;
+      this.pendingImmediateAudioCue =
+        candidate.type === 'under_bed' ? 'heavy_exhale' : 'knife_scrape';
+      events.patrolHidingCheckStarted = true;
+      this.beginInspectHidingSpot(candidate, doors, unlockedDoorIds, input.colliders);
+      return true;
+    }
+    return false;
+  }
+
   private planNextPatrolTarget(
     unlockedDoorIds: ReadonlySet<string>,
     doors: readonly DoorDef[],
     colliders: readonly AABB[] = []
-  ): void {
+  ): boolean {
     const edgeFilter = this.makeEdgeFilter(doors, unlockedDoorIds, colliders);
-    const circuit = this.patrolCircuits[this.activeCircuitIndex] ?? this.patrolCircuits[0];
-    if (!circuit || circuit.length === 0) return;
+    let circuit = this.patrolCircuits[this.activeCircuitIndex] ?? this.patrolCircuits[0];
+    if (!circuit || circuit.length === 0) return false;
 
-    this.patrolIndex = (this.patrolIndex + 1) % circuit.length;
+    this.patrolStepCount += 1;
+    let reversed = false;
 
-    // Occasionally switch floor/wing circuits at loop boundary for believable unpredictability
-    if (this.patrolIndex === 0 && this.patrolCircuits.length > 1) {
+    // 18% chance after initial step to unpredictably double-back / reverse patrol direction
+    if (this.patrolStepCount > 1 && this.nextRandom() < 0.18) {
+      this.patrolDirection = this.patrolDirection === 1 ? -1 : 1;
+      reversed = true;
+    }
+
+    // 15% chance to skip a waypoint stride so route timing stays unpredictable
+    const stride = this.patrolStepCount > 1 && this.nextRandom() < 0.15 ? 2 : 1;
+    const nextIdx = this.patrolIndex + this.patrolDirection * stride;
+    const wrapped = nextIdx < 0 || nextIdx >= circuit.length;
+    this.patrolIndex = ((nextIdx % circuit.length) + circuit.length) % circuit.length;
+
+    // Switch floor/wing circuits at loop boundaries OR occasionally (22%) mid-circuit
+    if ((wrapped || (this.patrolStepCount > 2 && this.nextRandom() < 0.22)) && this.patrolCircuits.length > 1) {
       const basementUnlocked = unlockedDoorIds.has('door_basement');
       const availableCircuits = basementUnlocked ? [0, 1, 2] : [0, 1];
       const pick = availableCircuits[Math.floor(this.nextRandom() * availableCircuits.length)];
       this.activeCircuitIndex = pick ?? 0;
+      circuit = this.patrolCircuits[this.activeCircuitIndex] ?? circuit;
+      this.patrolIndex = this.patrolIndex % circuit.length;
     }
 
-    const active = this.patrolCircuits[this.activeCircuitIndex] ?? circuit;
-    let targetNode = active[this.patrolIndex % active.length];
+    let targetNode = circuit[this.patrolIndex % circuit.length];
 
-    // 25% chance to take a brief unpredictable side-room detour from a patrol waypoint
-    if (this.nextRandom() < 0.25) {
-      const sideNodes = this.navGraph.getAdjacentRoomNodes(targetNode.id, edgeFilter);
-      if (sideNodes.length > 0) {
+    // Prefer a side-room detour biased toward warm rooms, or 25% random adjacent room check
+    const sideNodes = this.navGraph.getAdjacentRoomNodes(targetNode.id, edgeFilter);
+    if (sideNodes.length > 0) {
+      const warmSide = sideNodes
+        .filter((n) => (this.memory.roomHeat[n.roomId] ?? 0) >= 0.2)
+        .sort((a, b) => (this.memory.roomHeat[b.roomId] ?? 0) - (this.memory.roomHeat[a.roomId] ?? 0));
+      if (warmSide.length > 0 && this.nextRandom() < 0.45) {
+        targetNode = warmSide[0];
+      } else if (this.nextRandom() < 0.25) {
         targetNode = sideNodes[Math.floor(this.nextRandom() * sideNodes.length)];
       }
     }
@@ -1170,6 +1487,7 @@ export class KeeperAI {
         this.pathIndex = 0;
       }
     }
+    return reversed;
   }
 
   private planReturnPath(
@@ -1495,15 +1813,22 @@ export class KeeperAI {
 
   private findSearchRoomHidingSpot(
     spots: readonly HidingSpotDef[],
-    rooms?: readonly RoomDef[]
+    rooms?: readonly RoomDef[],
+    doors: readonly DoorDef[] = [],
+    unlockedDoorIds: ReadonlySet<string> = new Set(),
+    colliders: readonly AABB[] = []
   ): HidingSpotDef | null {
     const targetRoomId = this.memory.searchTargetRoomId ?? this.lastRoomId;
+    const edgeFilter = this.makeEdgeFilter(doors, unlockedDoorIds, colliders);
+    const refPos = this.memory.lastKnownPlayerPos ?? this.memory.lastHeardNoisePos ?? this.position;
+
     let best: HidingSpotDef | null = null;
-    let bestDistSq = Infinity;
+    let bestScore = -Infinity;
 
     for (let i = 0; i < spots.length; i++) {
       const s = spots[i];
-      if (this.memory.checkedHidingSpotIds.includes(s.id)) continue;
+      if (s.id === this.memory.lastInspectedSpotId) continue;
+      if (this.hidingSpotCooldowns.has(s.id) || this.memory.checkedHidingSpotIds.includes(s.id)) continue;
       if (Math.abs(s.position.y - this.position.y) > 1.6) continue;
 
       const spotRoomId = this.resolveRoomId(s.exitPosition, rooms);
@@ -1512,11 +1837,26 @@ export class KeeperAI {
       const dSq = dx * dx + dz * dz;
 
       const sameRoom = Boolean(targetRoomId && spotRoomId === targetRoomId);
-      if ((sameRoom && dSq < 110) || dSq < 30) {
-        if (dSq < bestDistSq) {
-          bestDistSq = dSq;
-          best = s;
-        }
+      if (!((sameRoom && dSq < 110) || dSq < 38)) continue;
+
+      // Ensure hiding spot isn't sealed behind a locked door
+      if (doors.length > 0) {
+        const path = this.navGraph.findPathBetweenPositions(this.position, s.exitPosition, edgeFilter);
+        if (path.length === 0) continue;
+      }
+
+      const refDist = Math.hypot(s.exitPosition.x - refPos.x, s.exitPosition.z - refPos.z);
+      const heat = spotRoomId ? this.memory.roomHeat[spotRoomId] ?? 0 : 0;
+      const score =
+        (sameRoom ? 60 : 0) +
+        heat * 35 -
+        refDist * 2.2 -
+        Math.sqrt(dSq) * 0.8 +
+        this.nextRandom() * 4.5;
+
+      if (score > bestScore) {
+        bestScore = score;
+        best = s;
       }
     }
     return best;

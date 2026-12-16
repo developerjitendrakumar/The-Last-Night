@@ -1,4 +1,4 @@
-import type { EndingId, GameSettings } from '../core/types';
+import type { EndingId, GameSettings, KeeperAudioCueKind } from '../core/types';
 import { isAudioStateResumable } from '../core/browserCompat';
 import type { SpatialAudioParams } from '../engine/atmosphere';
 
@@ -331,6 +331,168 @@ export class HorrorSoundEngine {
     filter.connect(g);
     g.connect(out);
     src.start(now, Math.random() * 0.8, 0.65);
+  }
+
+  public playKeeperUnpredictableCue(
+    kind: KeeperAudioCueKind,
+    spatial: SpatialAudioParams
+  ): void {
+    if (!this.ctx || !this.sfxGain || !this.initialized) return;
+    if (spatial.gain < 0.015) return;
+
+    const now = this.ctx.currentTime;
+    const out = this.createSpatialOut(spatial.pan, spatial.lowpassHz);
+    const baseVol = Math.min(0.32, spatial.gain * 0.34);
+
+    switch (kind) {
+      case 'lantern_creak': {
+        // Rusty iron handle squeak + swinging bail link chime
+        const osc = this.ctx.createOscillator();
+        osc.type = 'sawtooth';
+        const startHz = 560 + Math.random() * 140;
+        osc.frequency.setValueAtTime(startHz, now);
+        osc.frequency.linearRampToValueAtTime(startHz * 1.32, now + 0.14);
+        osc.frequency.linearRampToValueAtTime(startHz * 0.82, now + 0.34);
+
+        const bp = this.ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.value = 1120;
+        bp.Q.value = 6.2;
+
+        const g = this.ctx.createGain();
+        g.gain.setValueAtTime(0.001, now);
+        g.gain.linearRampToValueAtTime(baseVol * 0.55, now + 0.05);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+
+        osc.connect(bp);
+        bp.connect(g);
+        g.connect(out);
+        osc.start(now);
+        osc.stop(now + 0.38);
+        break;
+      }
+
+      case 'raspy_mutter': {
+        // Unsettling 2-syllable low sub-vocal throat rattle & breath hiss
+        for (let i = 0; i < 2; i++) {
+          const offset = i * 0.24;
+          const vOsc = this.ctx.createOscillator();
+          vOsc.type = 'sawtooth';
+          const pitch = (i === 0 ? 104 : 92) + Math.random() * 16;
+          vOsc.frequency.setValueAtTime(pitch, now + offset);
+          vOsc.frequency.linearRampToValueAtTime(pitch * 0.78, now + offset + 0.19);
+
+          const formant = this.ctx.createBiquadFilter();
+          formant.type = 'bandpass';
+          formant.frequency.setValueAtTime(i === 0 ? 310 : 250, now + offset);
+          formant.frequency.linearRampToValueAtTime(190, now + offset + 0.18);
+          formant.Q.value = 4.0;
+
+          const vg = this.ctx.createGain();
+          vg.gain.setValueAtTime(0.001, now + offset);
+          vg.gain.linearRampToValueAtTime(baseVol * 0.62, now + offset + 0.045);
+          vg.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.21);
+
+          vOsc.connect(formant);
+          formant.connect(vg);
+          vg.connect(out);
+          vOsc.start(now + offset);
+          vOsc.stop(now + offset + 0.23);
+        }
+        break;
+      }
+
+      case 'keyring_jangle': {
+        // Irregular metallic ring cluster when shifting stance or peering down corridors
+        const hits = 3 + Math.floor(Math.random() * 2);
+        for (let i = 0; i < hits; i++) {
+          const offset = i * (0.045 + Math.random() * 0.035);
+          const osc = this.ctx.createOscillator();
+          osc.type = 'triangle';
+          const freq = 1950 + Math.random() * 1150;
+          osc.frequency.setValueAtTime(freq, now + offset);
+          osc.frequency.exponentialRampToValueAtTime(freq * 0.74, now + offset + 0.075);
+
+          const kg = this.ctx.createGain();
+          kg.gain.setValueAtTime(baseVol * (0.34 - i * 0.05), now + offset);
+          kg.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.08);
+
+          osc.connect(kg);
+          kg.connect(out);
+          osc.start(now + offset);
+          osc.stop(now + offset + 0.09);
+        }
+        break;
+      }
+
+      case 'heavy_exhale': {
+        // Sharp nasal sniff followed by a damp guttural exhale near doors or hiding spots
+        if (!this.noiseBuffer) break;
+        const src = this.ctx.createBufferSource();
+        src.buffer = this.noiseBuffer;
+
+        const bp = this.ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(420, now);
+        bp.frequency.linearRampToValueAtTime(185, now + 0.58);
+        bp.Q.value = 2.6;
+
+        const g = this.ctx.createGain();
+        g.gain.setValueAtTime(0.001, now);
+        g.gain.linearRampToValueAtTime(baseVol * 0.85, now + 0.09);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.62);
+
+        src.connect(bp);
+        bp.connect(g);
+        g.connect(out);
+        src.start(now, Math.random() * 0.8, 0.64);
+        break;
+      }
+
+      case 'knife_scrape': {
+        // Cold steel blade rasp across wood or stone right before checking a hiding spot
+        const osc = this.ctx.createOscillator();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(980 + Math.random() * 180, now);
+        osc.frequency.exponentialRampToValueAtTime(2280, now + 0.24);
+
+        const bp = this.ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(1400, now);
+        bp.frequency.linearRampToValueAtTime(2600, now + 0.24);
+        bp.Q.value = 7.5;
+
+        const g = this.ctx.createGain();
+        g.gain.setValueAtTime(0.001, now);
+        g.gain.linearRampToValueAtTime(baseVol * 0.5, now + 0.04);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.27);
+
+        osc.connect(bp);
+        bp.connect(g);
+        g.connect(out);
+        osc.start(now);
+        osc.stop(now + 0.28);
+        break;
+      }
+
+      case 'distant_thud': {
+        // Hollow muffled boot/lantern thud carried through floorboards
+        const osc = this.ctx.createOscillator();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(92, now);
+        osc.frequency.exponentialRampToValueAtTime(28, now + 0.22);
+
+        const g = this.ctx.createGain();
+        g.gain.setValueAtTime(baseVol * 0.9, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+
+        osc.connect(g);
+        g.connect(out);
+        osc.start(now);
+        osc.stop(now + 0.26);
+        break;
+      }
+    }
   }
 
   public playFootstep(sprinting: boolean, crouching: boolean, outdoor: boolean): void {
