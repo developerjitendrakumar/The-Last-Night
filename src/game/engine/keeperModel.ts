@@ -129,47 +129,55 @@ export class KeeperModel {
       return res;
     };
 
-    // Calibrated dark-gritty PBR materials with normal/bump & roughness detail
+    // Calibrated dark-gritty PBR materials with physical sheen, Sobel normal maps & roughness detail
     const coatMat = track(
-      new THREE.MeshStandardMaterial({
+      new THREE.MeshPhysicalMaterial({
         color: 0x766e66,
         map: textures.keeperCoat,
-        bumpMap: textures.keeperCoatBump,
-        bumpScale: 0.045,
+        normalMap: textures.keeperCoatNormal,
+        normalScale: new THREE.Vector2(0.8, 0.8),
         roughness: 0.94,
-        metalness: 0.05,
-        envMapIntensity: 0.75,
+        metalness: 0.04,
+        sheen: 0.72,
+        sheenRoughness: 0.76,
+        sheenColor: new THREE.Color(0x524c46),
+        envMapIntensity: 0.85,
       })
     );
     const coatDoubleMat = track(
-      new THREE.MeshStandardMaterial({
+      new THREE.MeshPhysicalMaterial({
         color: 0x625b54,
         map: textures.keeperCoat,
-        bumpMap: textures.keeperCoatBump,
-        bumpScale: 0.04,
+        normalMap: textures.keeperCoatNormal,
+        normalScale: new THREE.Vector2(0.75, 0.75),
         roughness: 0.95,
         metalness: 0.04,
+        sheen: 0.65,
+        sheenRoughness: 0.78,
+        sheenColor: new THREE.Color(0x4a443f),
         side: THREE.DoubleSide,
       })
     );
     const coatInnerMat = track(
       new THREE.MeshStandardMaterial({
         color: 0x161210,
-        bumpMap: textures.keeperCoatBump,
-        bumpScale: 0.03,
+        normalMap: textures.keeperCoatNormal,
+        normalScale: new THREE.Vector2(0.55, 0.55),
         roughness: 0.96,
         metalness: 0.02,
         side: THREE.DoubleSide,
       })
     );
     const hatMat = track(
-      new THREE.MeshStandardMaterial({
+      new THREE.MeshPhysicalMaterial({
         color: 0x1e1a18,
         map: textures.keeperCoat,
-        bumpMap: textures.keeperCoatBump,
-        bumpScale: 0.03,
-        roughness: 0.95,
+        normalMap: textures.keeperCoatNormal,
+        normalScale: new THREE.Vector2(0.55, 0.55),
+        roughness: 0.94,
         metalness: 0.03,
+        sheen: 0.48,
+        sheenRoughness: 0.8,
         side: THREE.DoubleSide,
       })
     );
@@ -183,18 +191,18 @@ export class KeeperModel {
     const leatherMat = track(
       new THREE.MeshStandardMaterial({
         color: 0x18120f,
-        roughness: 0.44,
-        metalness: 0.22,
-        envMapIntensity: 1.2,
+        roughness: 0.42,
+        metalness: 0.24,
+        envMapIntensity: 1.28,
       })
     );
     const skinMat = track(
       new THREE.MeshStandardMaterial({
         color: 0x8a7d70,
         map: textures.keeperSkin,
-        bumpMap: textures.keeperSkinBump,
-        bumpScale: 0.026,
-        roughness: 0.78,
+        normalMap: textures.keeperSkinNormal,
+        normalScale: new THREE.Vector2(0.65, 0.65),
+        roughness: 0.76,
         metalness: 0.02,
       })
     );
@@ -202,8 +210,8 @@ export class KeeperModel {
       new THREE.MeshStandardMaterial({
         color: 0x4b423b,
         map: textures.keeperSkin,
-        bumpMap: textures.keeperSkinBump,
-        bumpScale: 0.02,
+        normalMap: textures.keeperSkinNormal,
+        normalScale: new THREE.Vector2(0.5, 0.5),
         roughness: 0.88,
         metalness: 0.02,
       })
@@ -224,7 +232,7 @@ export class KeeperModel {
     const teethMat = track(
       new THREE.MeshStandardMaterial({
         color: 0xa69878,
-        roughness: 0.46,
+        roughness: 0.44,
         metalness: 0.06,
       })
     );
@@ -232,12 +240,12 @@ export class KeeperModel {
       new THREE.MeshStandardMaterial({
         color: 0xd8cfc6,
         map: textures.rustedMetal,
-        bumpMap: textures.rustedMetalBump,
-        bumpScale: 0.035,
+        normalMap: textures.rustedMetalNormal,
+        normalScale: new THREE.Vector2(0.85, 0.85),
         roughnessMap: textures.rustedMetalRoughness,
-        roughness: 0.88,
-        metalness: 0.82,
-        envMapIntensity: 1.45,
+        roughness: 0.86,
+        metalness: 0.84,
+        envMapIntensity: 1.55,
       })
     );
     const brassMat = track(
@@ -658,6 +666,14 @@ export class KeeperModel {
     weaponGroup.add(shaft, grip, pommel, tip, hookArm, hookBarb);
     this.rightElbow.add(weaponGroup);
     this.microDetailObjects.push(upperTeeth, lowerTeeth, this.keyRingPivot);
+
+    // Enable crisp character shadow casting under flashlight & moonlight
+    this.group.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && obj !== shadowDisc && obj.material !== this.eyeMat && obj.material !== this.lanternFlameMat) {
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+      }
+    });
   }
 
   public setDetailLevel(highDetail: boolean): void {

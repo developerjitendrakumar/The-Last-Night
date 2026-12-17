@@ -1,19 +1,22 @@
 import type { FloorId, GameScreen, KeeperState, NoiseEvent, QualityLevel, Vec3 } from '../core/types';
 
 export interface RenderPerformanceBudget {
-  textureSize: 256 | 512;
+  textureSize: 256 | 512 | 1024;
   anisotropy: number;
   maxPixelRatio: number;
   moonShadowsEnabled: boolean;
-  moonShadowMapSize: 512 | 1024;
+  moonShadowMapSize: 512 | 1024 | 2048;
   flashlightShadowsEnabled: boolean;
-  flashlightShadowMapSize: 256 | 512;
+  flashlightShadowMapSize: 256 | 512 | 1024;
   softShadows: boolean;
   particleDensityScale: number;
+  postProcessingEnabled: boolean;
+  bloomEnabled: boolean;
+  normalMapsEnabled: boolean;
 }
 
 /**
- * Computes optimal GPU memory, shadow map, and texture budgets across desktop & mobile tiers.
+ * Computes optimal GPU memory, shadow map, post-processing, and texture budgets across desktop & mobile tiers.
  */
 export function resolveRenderBudget(
   quality: QualityLevel,
@@ -33,6 +36,9 @@ export function resolveRenderBudget(
       flashlightShadowMapSize: 256,
       softShadows: false,
       particleDensityScale: 0.55,
+      postProcessingEnabled: false,
+      bloomEnabled: false,
+      normalMapsEnabled: true,
     };
   }
 
@@ -51,43 +57,55 @@ export function resolveRenderBudget(
         flashlightShadowMapSize: 256,
         softShadows: false,
         particleDensityScale: 0.5,
+        postProcessingEnabled: false,
+        bloomEnabled: false,
+        normalMapsEnabled: true,
       };
     case 'medium':
       return {
         textureSize: smallTex ? 256 : 512,
         anisotropy: Math.min(2, maxAniso),
-        maxPixelRatio: isMobileTouch ? 1.15 : 1.25,
+        maxPixelRatio: isMobileTouch ? 1.2 : 1.35,
         moonShadowsEnabled: true,
         moonShadowMapSize: isMobileTouch ? 512 : 1024,
         flashlightShadowsEnabled: false,
         flashlightShadowMapSize: 256,
         softShadows: false,
         particleDensityScale: isMobileTouch ? 0.65 : 0.85,
+        postProcessingEnabled: !isMobileTouch,
+        bloomEnabled: !isMobileTouch,
+        normalMapsEnabled: true,
       };
     case 'high':
       return {
         textureSize: smallTex ? 256 : 512,
         anisotropy: Math.min(4, maxAniso),
-        maxPixelRatio: isMobileTouch ? 1.4 : 1.75,
+        maxPixelRatio: isMobileTouch ? 1.45 : 1.75,
         moonShadowsEnabled: true,
-        moonShadowMapSize: 1024,
+        moonShadowMapSize: isMobileTouch ? 1024 : 2048,
         flashlightShadowsEnabled: !isMobileTouch,
-        flashlightShadowMapSize: 512,
+        flashlightShadowMapSize: 1024,
         softShadows: true,
         particleDensityScale: isMobileTouch ? 0.8 : 1.0,
+        postProcessingEnabled: true,
+        bloomEnabled: true,
+        normalMapsEnabled: true,
       };
     case 'ultra':
     default:
       return {
-        textureSize: hardwareMaxTextureSize < 2048 ? 256 : 512,
+        textureSize: hardwareMaxTextureSize < 2048 ? 256 : isMobileTouch ? 512 : 1024,
         anisotropy: Math.min(8, maxAniso),
         maxPixelRatio: isMobileTouch ? 1.6 : 2.0,
         moonShadowsEnabled: true,
-        moonShadowMapSize: 1024,
+        moonShadowMapSize: 2048,
         flashlightShadowsEnabled: true,
-        flashlightShadowMapSize: 512,
+        flashlightShadowMapSize: 1024,
         softShadows: true,
         particleDensityScale: 1.0,
+        postProcessingEnabled: true,
+        bloomEnabled: true,
+        normalMapsEnabled: true,
       };
   }
 }

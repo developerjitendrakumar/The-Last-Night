@@ -3,33 +3,43 @@ import * as THREE from 'three';
 export interface ProceduralTextureSet {
   woodFloor: THREE.CanvasTexture;
   woodBump: THREE.CanvasTexture;
+  woodNormal: THREE.CanvasTexture;
   woodRoughness: THREE.CanvasTexture;
   plasterWall: THREE.CanvasTexture;
   plasterBump: THREE.CanvasTexture;
+  plasterNormal: THREE.CanvasTexture;
   plasterRoughness: THREE.CanvasTexture;
   brickWall: THREE.CanvasTexture;
   brickBump: THREE.CanvasTexture;
+  brickNormal: THREE.CanvasTexture;
   brickRoughness: THREE.CanvasTexture;
   concrete: THREE.CanvasTexture;
   concreteBump: THREE.CanvasTexture;
+  concreteNormal: THREE.CanvasTexture;
   concreteRoughness: THREE.CanvasTexture;
   carpet: THREE.CanvasTexture;
   carpetBump: THREE.CanvasTexture;
+  carpetNormal: THREE.CanvasTexture;
   tile: THREE.CanvasTexture;
   tileBump: THREE.CanvasTexture;
+  tileNormal: THREE.CanvasTexture;
   tileRoughness: THREE.CanvasTexture;
   cobblestone: THREE.CanvasTexture;
   cobblestoneBump: THREE.CanvasTexture;
+  cobblestoneNormal: THREE.CanvasTexture;
   cobblestoneRoughness: THREE.CanvasTexture;
   grassSoil: THREE.CanvasTexture;
   rustedMetal: THREE.CanvasTexture;
   rustedMetalBump: THREE.CanvasTexture;
+  rustedMetalNormal: THREE.CanvasTexture;
   rustedMetalRoughness: THREE.CanvasTexture;
   paintingCanvas: THREE.CanvasTexture;
   keeperCoat: THREE.CanvasTexture;
   keeperCoatBump: THREE.CanvasTexture;
+  keeperCoatNormal: THREE.CanvasTexture;
   keeperSkin: THREE.CanvasTexture;
   keeperSkinBump: THREE.CanvasTexture;
+  keeperSkinNormal: THREE.CanvasTexture;
   contactShadow: THREE.CanvasTexture;
   dustMote: THREE.CanvasTexture;
   rainStreak: THREE.CanvasTexture;
@@ -143,9 +153,62 @@ function drawHairlineCracks(
   }
 }
 
+/**
+ * Converts a tileable grayscale height/bump canvas into a true tangent-space RGB normal map
+ * using a seamless 3x3 Sobel filter so grazing flashlight & sconce light catches micro-bevels.
+ */
+function heightCanvasToNormalCanvas(srcCanvas: HTMLCanvasElement, strength = 2.4): HTMLCanvasElement {
+  const w = srcCanvas.width;
+  const h = srcCanvas.height;
+  const srcCtx = srcCanvas.getContext('2d')!;
+  const src = srcCtx.getImageData(0, 0, w, h).data;
+
+  const [outCanvas, outCtx] = makeCanvas(w, h);
+  const outImg = outCtx.createImageData(w, h);
+  const dst = outImg.data;
+  const scale = strength / 255;
+
+  for (let y = 0; y < h; y++) {
+    const ym = (y === 0 ? h - 1 : y - 1) * w;
+    const y0 = y * w;
+    const yp = (y === h - 1 ? 0 : y + 1) * w;
+
+    for (let x = 0; x < w; x++) {
+      const xm = x === 0 ? w - 1 : x - 1;
+      const xp = x === w - 1 ? 0 : x + 1;
+
+      const tl = src[(ym + xm) * 4];
+      const t = src[(ym + x) * 4];
+      const tr = src[(ym + xp) * 4];
+      const l = src[(y0 + xm) * 4];
+      const r = src[(y0 + xp) * 4];
+      const bl = src[(yp + xm) * 4];
+      const b = src[(yp + x) * 4];
+      const br = src[(yp + xp) * 4];
+
+      const gx = (tr + 2 * r + br - (tl + 2 * l + bl)) * scale;
+      const gy = (bl + 2 * b + br - (tl + 2 * t + tr)) * scale;
+
+      const nx = -gx;
+      const ny = gy;
+      const nz = 1.0;
+      const invLen = 1 / Math.hypot(nx, ny, nz);
+
+      const idx = (y0 + x) * 4;
+      dst[idx] = Math.round((nx * invLen * 0.5 + 0.5) * 255);
+      dst[idx + 1] = Math.round((ny * invLen * 0.5 + 0.5) * 255);
+      dst[idx + 2] = Math.round((nz * invLen * 0.5 + 0.5) * 255);
+      dst[idx + 3] = 255;
+    }
+  }
+
+  outCtx.putImageData(outImg, 0, 0);
+  return outCanvas;
+}
+
 export function createProceduralTextureSet(
   maxAnisotropy = 4,
-  baseSize: 256 | 512 = 512
+  baseSize: 256 | 512 | 1024 = 512
 ): ProceduralTextureSet {
   const all: THREE.CanvasTexture[] = [];
   const reg = (t: THREE.CanvasTexture): THREE.CanvasTexture => {
@@ -1018,33 +1081,43 @@ export function createProceduralTextureSet(
   return {
     woodFloor: reg(configureTexture(woodC, 3, 3, true, maxAnisotropy)),
     woodBump: reg(configureTexture(woodBC, 3, 3, false, maxAnisotropy)),
+    woodNormal: reg(configureTexture(heightCanvasToNormalCanvas(woodBC, 2.2), 3, 3, false, maxAnisotropy)),
     woodRoughness: reg(configureTexture(woodRC, 3, 3, false, maxAnisotropy)),
     plasterWall: reg(configureTexture(plasterC, 2, 1, true, maxAnisotropy)),
     plasterBump: reg(configureTexture(plasterBC, 2, 1, false, maxAnisotropy)),
+    plasterNormal: reg(configureTexture(heightCanvasToNormalCanvas(plasterBC, 2.0), 2, 1, false, maxAnisotropy)),
     plasterRoughness: reg(configureTexture(plasterRC, 2, 1, false, maxAnisotropy)),
     brickWall: reg(configureTexture(brickC, 3, 2, true, maxAnisotropy)),
     brickBump: reg(configureTexture(brickBC, 3, 2, false, maxAnisotropy)),
+    brickNormal: reg(configureTexture(heightCanvasToNormalCanvas(brickBC, 2.8), 3, 2, false, maxAnisotropy)),
     brickRoughness: reg(configureTexture(brickRC, 3, 2, false, maxAnisotropy)),
     concrete: reg(configureTexture(concC, 3, 3, true, maxAnisotropy)),
     concreteBump: reg(configureTexture(concBC, 3, 3, false, maxAnisotropy)),
+    concreteNormal: reg(configureTexture(heightCanvasToNormalCanvas(concBC, 2.5), 3, 3, false, maxAnisotropy)),
     concreteRoughness: reg(configureTexture(concRC, 3, 3, false, maxAnisotropy)),
     carpet: reg(configureTexture(carpC, 2, 2, true, maxAnisotropy)),
     carpetBump: reg(configureTexture(carpBC, 2, 2, false, maxAnisotropy)),
+    carpetNormal: reg(configureTexture(heightCanvasToNormalCanvas(carpBC, 1.6), 2, 2, false, maxAnisotropy)),
     tile: reg(configureTexture(tileC, 3, 3, true, maxAnisotropy)),
     tileBump: reg(configureTexture(tileBC, 3, 3, false, maxAnisotropy)),
+    tileNormal: reg(configureTexture(heightCanvasToNormalCanvas(tileBC, 2.2), 3, 3, false, maxAnisotropy)),
     tileRoughness: reg(configureTexture(tileRC, 3, 3, false, maxAnisotropy)),
     cobblestone: reg(configureTexture(cobC, 6, 6, true, maxAnisotropy)),
     cobblestoneBump: reg(configureTexture(cobBC, 6, 6, false, maxAnisotropy)),
+    cobblestoneNormal: reg(configureTexture(heightCanvasToNormalCanvas(cobBC, 3.0), 6, 6, false, maxAnisotropy)),
     cobblestoneRoughness: reg(configureTexture(cobRC, 6, 6, false, maxAnisotropy)),
     grassSoil: reg(configureTexture(grassC, 14, 14, true, maxAnisotropy)),
     rustedMetal: reg(configureTexture(rustC, 2, 2, true, maxAnisotropy)),
     rustedMetalBump: reg(configureTexture(rustBC, 2, 2, false, maxAnisotropy)),
+    rustedMetalNormal: reg(configureTexture(heightCanvasToNormalCanvas(rustBC, 2.4), 2, 2, false, maxAnisotropy)),
     rustedMetalRoughness: reg(configureTexture(rustRC, 2, 2, false, maxAnisotropy)),
     paintingCanvas: reg(configureTexture(paintC, 1, 1, true, maxAnisotropy, true)),
     keeperCoat: reg(configureTexture(coatC, 2, 2, true, maxAnisotropy)),
     keeperCoatBump: reg(configureTexture(coatBC, 2, 2, false, maxAnisotropy)),
+    keeperCoatNormal: reg(configureTexture(heightCanvasToNormalCanvas(coatBC, 2.0), 2, 2, false, maxAnisotropy)),
     keeperSkin: reg(configureTexture(skinC, 1, 1, true, maxAnisotropy)),
     keeperSkinBump: reg(configureTexture(skinBC, 1, 1, false, maxAnisotropy)),
+    keeperSkinNormal: reg(configureTexture(heightCanvasToNormalCanvas(skinBC, 1.8), 1, 1, false, maxAnisotropy)),
     contactShadow: reg(configureTexture(shadC, 1, 1, false, 1, true)),
     dustMote: reg(configureTexture(dustC, 1, 1, true, 1, true)),
     rainStreak: reg(configureTexture(rainC, 1, 1, true, 1, true)),

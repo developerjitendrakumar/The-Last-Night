@@ -73,13 +73,12 @@ export function sampleWalkableFloorY(
   for (let i = 0; i < stairs.length; i++) {
     const s = stairs[i];
     if (x >= s.minX && x <= s.maxX && z >= s.minZ && z <= s.maxZ) {
-      const minStairY = Math.min(s.startY, s.endY) - 0.9;
-      const maxStairY = Math.max(s.startY, s.endY) + 1.2;
-      if (currentY >= minStairY && currentY <= maxStairY) {
-        const coord = s.axis === 'x' ? x : z;
-        const denom = s.endCoord - s.startCoord;
-        const t = denom === 0 ? 0 : Math.max(0, Math.min(1, (coord - s.startCoord) / denom));
-        return s.startY + (s.endY - s.startY) * t;
+      const coord = s.axis === 'x' ? x : z;
+      const denom = s.endCoord - s.startCoord;
+      const t = denom === 0 ? 0 : Math.max(0, Math.min(1, (coord - s.startCoord) / denom));
+      const stairY = s.startY + (s.endY - s.startY) * t;
+      if (Math.abs(stairY - currentY) <= 1.05) {
+        return stairY;
       }
     }
   }

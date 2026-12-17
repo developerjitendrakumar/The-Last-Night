@@ -1,5 +1,10 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { useGameStore } from '../../stores/gameStore';
 import { KeeperAI } from '../ai/keeperAI';
 import { HorrorSoundEngine } from '../audio/soundEngine';
@@ -95,6 +100,71 @@ const _moveDir = new THREE.Vector3();
 const _camTarget = new THREE.Vector3();
 const _rayCenter = new THREE.Vector2(0, 0);
 
+const HorrorPostShader = {
+  uniforms: {
+    tDiffuse: { value: null as THREE.Texture | null },
+    uTime: { value: 0 },
+    uVignette: { value: 0.42 },
+    uFear: { value: 0 },
+    uDamage: { value: 0 },
+    uGrain: { value: 0.045 },
+  },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    uniform float uTime;
+    uniform float uVignette;
+    uniform float uFear;
+    uniform float uDamage;
+    uniform float uGrain;
+    varying vec2 vUv;
+
+    float hash12(vec2 p) {
+      vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+      p3 += dot(p3, p3.yzx + 33.33);
+      return fract((p3.x + p3.y) * p3.z);
+    }
+
+    void main() {
+      vec2 centered = vUv - 0.5;
+      float dist = length(centered);
+
+      // Peripheral optical aberration only near edges when The Keeper stalks nearby
+      float caStrength = uFear * 0.0026 * smoothstep(0.24, 0.72, dist);
+      vec2 caOffset = centered * caStrength;
+
+      float r = texture2D(tDiffuse, vUv + caOffset).r;
+      vec4 baseSample = texture2D(tDiffuse, vUv);
+      float b = texture2D(tDiffuse, vUv - caOffset).b;
+      vec3 col = vec3(r, baseSample.g, b);
+
+      // Subtle dread desaturation + warm danger pulse
+      float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+      col = mix(col, vec3(luma), uFear * 0.14);
+
+      // Smooth cinematic edge vignette
+      float vig = smoothstep(0.88, 0.24, dist);
+      col *= mix(1.0 - uVignette, 1.0, vig);
+
+      // Peripheral crimson pulse during attack/trauma
+      float edge = smoothstep(0.3, 0.82, dist);
+      col = mix(col, vec3(0.22, 0.006, 0.006), edge * uDamage * 0.58);
+
+      // Multiplicative cinema film grain (preserves deep blacks without lifting shadows)
+      float g = (hash12(vUv * vec2(1280.0, 720.0) + fract(uTime * 17.3) * 100.0) - 0.5) * uGrain;
+      col *= (1.0 + g);
+
+      gl_FragColor = vec4(max(col, vec3(0.0)), baseSample.a);
+    }
+  `,
+};
+
 export class GameEngine {
   private readonly container: HTMLElement;
   private readonly webglCaps: WebGLCapabilities;
@@ -120,6 +190,14 @@ export class GameEngine {
   private portalMuted = false;
   private unsubPortalPause: (() => void) | null = null;
   private unsubPortalMute: (() => void) | null = null;
+
+  // Post-processing pipeline (GPU hardware only; bypassed on Software WebGL or Low quality)
+  private composer: EffectComposer | null = null;
+  private bloomPass: UnrealBloomPass | null = null;
+  private horrorPass: ShaderPass | null = null;
+  private outputPass: OutputPass | null = null;
+  private postProcessingActive = false;
+  private postFearCurrent = 0;
 
   // Lighting rig
   private flashlight!: THREE.SpotLight;
@@ -293,8 +371,9 @@ export class GameEngine {
     this.moonLight.shadow.camera.right = d;
     this.moonLight.shadow.camera.top = d;
     this.moonLight.shadow.camera.bottom = -d;
-    this.moonLight.shadow.bias = -0.0005;
-    this.moonLight.shadow.normalBias = 0.02;
+    this.moonLight.shadow.bias = -0.00045;
+    this.moonLight.shadow.normalBias = 0.022;
+    this.moonLight.shadow.radius = 2.4;
     this.moonLight.castShadow = budget.moonShadowsEnabled;
     this.scene.add(this.moonLight);
 
@@ -307,16 +386,36 @@ export class GameEngine {
     }
 
     // Dual-layer Player Flashlight: focused high-contrast beam + soft close bounce spill
-    this.flashlight = new THREE.SpotLight(0xfff0d0, 0, 29, Math.PI / 5.4, 0.62, 1.32);
+    this.flashlight = new THREE.SpotLight(0xfff2d6, 0, 31, Math.PI / 5.1, 0.68, 1.28);
     this.flashlight.shadow.mapSize.set(budget.flashlightShadowMapSize, budget.flashlightShadowMapSize);
     this.flashlight.shadow.camera.near = 0.35;
-    this.flashlight.shadow.camera.far = 26;
-    this.flashlight.shadow.bias = -0.0004;
+    this.flashlight.shadow.camera.far = 28;
+    this.flashlight.shadow.bias = -0.00035;
+    this.flashlight.shadow.normalBias = 0.015;
+    this.flashlight.shadow.radius = 2.0;
     this.flashlight.castShadow = budget.flashlightShadowsEnabled;
     this.flashlightTarget = new THREE.Object3D();
-    this.flashlightSpill = new THREE.PointLight(0xffe4b5, 0, 6.2, 1.8);
+    this.flashlightSpill = new THREE.PointLight(0xffe5b8, 0, 6.8, 1.75);
     this.scene.add(this.flashlight, this.flashlightTarget, this.flashlightSpill);
     this.flashlight.target = this.flashlightTarget;
+
+    // GPU-only post-processing composer (RenderPass -> Half-res UnrealBloomPass -> HorrorPostShader -> OutputPass)
+    if (!this.isSoftwareGl) {
+      this.composer = new EffectComposer(this.renderer);
+      const renderPass = new RenderPass(this.scene, this.camera);
+      this.bloomPass = new UnrealBloomPass(
+        new THREE.Vector2(Math.max(1, Math.floor(w * 0.5)), Math.max(1, Math.floor(h * 0.5))),
+        0.36,
+        0.52,
+        0.88
+      );
+      this.horrorPass = new ShaderPass(HorrorPostShader);
+      this.outputPass = new OutputPass();
+      this.composer.addPass(renderPass);
+      this.composer.addPass(this.bloomPass);
+      this.composer.addPass(this.horrorPass);
+      this.composer.addPass(this.outputPass);
+    }
 
     this.applyQualitySettings(store.settings);
 
@@ -356,7 +455,8 @@ export class GameEngine {
     // Render first frame immediately so canvas is never black or under-lit on initial paint
     this.updateTitleCamera(0.016);
     this.applyZoneAtmosphere('outdoor', 2.0);
-    this.renderer.render(this.scene, this.camera);
+    this.updatePostFXUniforms('title', 0.016);
+    this.renderFrame();
     platformAdapter.loadingStop();
     this.scheduleNextFrame();
   }
@@ -372,8 +472,8 @@ export class GameEngine {
       this.webglCaps.maxTextureSize
     );
 
-    const dpr = window.devicePixelRatio || 1;
-    this.renderer.setPixelRatio(Math.min(dpr, budget.maxPixelRatio));
+    const dpr = Math.min(window.devicePixelRatio || 1, budget.maxPixelRatio);
+    this.renderer.setPixelRatio(dpr);
     this.renderer.shadowMap.enabled = budget.moonShadowsEnabled || budget.flashlightShadowsEnabled;
     if (this.renderer.shadowMap.enabled) {
       this.renderer.shadowMap.type = budget.softShadows ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
@@ -381,12 +481,85 @@ export class GameEngine {
 
     if (this.moonLight) {
       this.moonLight.castShadow = budget.moonShadowsEnabled;
+      if (this.moonLight.shadow.mapSize.x !== budget.moonShadowMapSize) {
+        this.moonLight.shadow.mapSize.set(budget.moonShadowMapSize, budget.moonShadowMapSize);
+        if (this.moonLight.shadow.map) {
+          this.moonLight.shadow.map.dispose();
+          this.moonLight.shadow.map = null;
+        }
+        this.moonLight.shadow.needsUpdate = true;
+      }
     }
     if (this.flashlight) {
       this.flashlight.castShadow = budget.flashlightShadowsEnabled;
+      if (this.flashlight.shadow.mapSize.x !== budget.flashlightShadowMapSize) {
+        this.flashlight.shadow.mapSize.set(budget.flashlightShadowMapSize, budget.flashlightShadowMapSize);
+        if (this.flashlight.shadow.map) {
+          this.flashlight.shadow.map.dispose();
+          this.flashlight.shadow.map = null;
+        }
+        this.flashlight.shadow.needsUpdate = true;
+      }
+    }
+
+    this.postProcessingActive = Boolean(this.composer && budget.postProcessingEnabled && !this.isSoftwareGl);
+    if (this.bloomPass) {
+      this.bloomPass.enabled = budget.bloomEnabled;
+    }
+    if (this.composer) {
+      const w = Math.max(320, this.container.clientWidth || window.innerWidth);
+      const h = Math.max(240, this.container.clientHeight || window.innerHeight);
+      this.composer.setPixelRatio(dpr);
+      this.composer.setSize(w, h);
+      this.bloomPass?.setSize(Math.max(1, Math.floor(w * 0.5)), Math.max(1, Math.floor(h * 0.5)));
     }
 
     this.sound?.applySettings({ ...settings, muted: settings.muted || this.portalMuted });
+  }
+
+  private updatePostFXUniforms(screen: string, dt: number): void {
+    if (!this.horrorPass) return;
+    const u = this.horrorPass.uniforms;
+    u.uTime.value = this.elapsedClock;
+
+    if (screen !== 'playing') {
+      this.postFearCurrent = 0;
+      u.uVignette.value = 0.36;
+      u.uFear.value = 0;
+      u.uDamage.value = 0;
+      u.uGrain.value = 0.038;
+      return;
+    }
+
+    let targetFear = 0;
+    if (this.keeperAI) {
+      const kdx = this.keeperAI.position.x - this.playerPos.x;
+      const kdy = this.keeperAI.position.y - this.playerPos.y;
+      const kdz = this.keeperAI.position.z - this.playerPos.z;
+      const kDist = Math.sqrt(kdx * kdx + kdy * kdy + kdz * kdz);
+      const proximity = Math.max(0, 1 - kDist / 14);
+      targetFear =
+        this.keeperAI.state === 'CHASE' || this.keeperAI.state === 'ATTACK'
+          ? Math.max(0.62, proximity)
+          : proximity * 0.65;
+    }
+    this.postFearCurrent += (targetFear - this.postFearCurrent) * (1 - Math.exp(-5 * dt));
+
+    u.uFear.value = this.postFearCurrent;
+    u.uVignette.value = 0.38 + (this.hidingSpotId ? 0.24 : 0) + this.postFearCurrent * 0.26;
+    u.uDamage.value = Math.min(
+      1,
+      Math.max(this.cameraTrauma * 0.45, this.deathTimer > 0 ? 0.72 : 0)
+    );
+    u.uGrain.value = 0.042 + this.postFearCurrent * 0.032;
+  }
+
+  private renderFrame(): void {
+    if (this.postProcessingActive && this.composer) {
+      this.composer.render();
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
   }
 
   // =========================================================================
@@ -1691,11 +1864,13 @@ export class GameEngine {
       if (screen === 'title') {
         this.updateTitleCamera(dt);
         this.updateEnvironmentFX(dt);
-        this.renderer.render(this.scene, this.camera);
+        this.updatePostFXUniforms('title', dt);
+        this.renderFrame();
       } else if (screen === 'victory' && this.activeEndingCinematic) {
         this.updateEndingCinematic(simDt);
         this.updateEnvironmentFX(simDt);
-        this.renderer.render(this.scene, this.camera);
+        this.updatePostFXUniforms('victory', simDt);
+        this.renderFrame();
       } else if (screen === 'playing') {
         let remaining = simDt;
         while (remaining > 1e-5) {
@@ -1705,7 +1880,8 @@ export class GameEngine {
           if (useGameStore.getState().screen !== 'playing') break;
         }
         this.updateEnvironmentFX(simDt);
-        this.renderer.render(this.scene, this.camera);
+        this.updatePostFXUniforms('playing', simDt);
+        this.renderFrame();
       }
     }
 
@@ -2079,14 +2255,14 @@ export class GameEngine {
     this.flashlightFlickerMult = flick.intensityMultiplier;
 
     if (isOn) {
-      this.flashlight.intensity = 8.4 * flick.intensityMultiplier;
+      this.flashlight.intensity = 9.2 * flick.intensityMultiplier;
       this.flashlight.position.copy(this.camera.position);
       _forward.set(0, 0, -1).applyEuler(this.camera.rotation);
       this.flashlightTarget.position.copy(this.camera.position).addScaledVector(_forward, 11);
 
       // Subtle close bounce spill light illuminating immediate corridor edges naturally
-      this.flashlightSpill.position.copy(this.camera.position).addScaledVector(_forward, 0.85);
-      this.flashlightSpill.intensity = 1.15 * flick.intensityMultiplier;
+      this.flashlightSpill.position.copy(this.camera.position).addScaledVector(_forward, 1.45);
+      this.flashlightSpill.intensity = 0.95 * flick.intensityMultiplier;
     } else {
       this.flashlight.intensity = 0;
       this.flashlightSpill.intensity = 0;
@@ -2844,8 +3020,12 @@ export class GameEngine {
     this.camera.aspect = aspect;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
+    if (this.composer) {
+      this.composer.setSize(w, h);
+      this.bloomPass?.setSize(Math.max(1, Math.floor(w * 0.5)), Math.max(1, Math.floor(h * 0.5)));
+    }
     if (this.scene && !this.contextLost) {
-      this.renderer.render(this.scene, this.camera);
+      this.renderFrame();
     }
     useGameStore.getState().syncHud({
       isMobileTouch: detectTouchEnvironment(),
@@ -2933,6 +3113,14 @@ export class GameEngine {
     }
     this.envRenderTarget?.dispose();
     this.envRenderTarget = null;
+    this.bloomPass?.dispose();
+    this.bloomPass = null;
+    this.horrorPass?.dispose();
+    this.horrorPass = null;
+    this.outputPass?.dispose();
+    this.outputPass = null;
+    this.composer?.dispose();
+    this.composer = null;
     this.mansion?.dispose();
     this.keeperModel?.dispose();
     this.viewmodel?.dispose();

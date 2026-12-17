@@ -128,150 +128,167 @@ export function buildMansionScene(
   };
 
   // =========================================================================
-  // SHARED PBR MATERIALS (Multi-map roughness/bump + calibrated reflections)
+  // SHARED PBR MATERIALS (Physical clearcoat/sheen + Sobel normal maps + roughness)
   // =========================================================================
   const matWoodFloor = track(
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshPhysicalMaterial({
       color: 0xffffff,
       map: textures.woodFloor,
-      bumpMap: textures.woodBump,
-      bumpScale: 0.042,
+      normalMap: textures.woodNormal,
+      normalScale: new THREE.Vector2(0.85, 0.85),
       roughnessMap: textures.woodRoughness,
-      roughness: 0.96,
+      roughness: 0.92,
       metalness: 0.05,
-      envMapIntensity: 1.15,
+      clearcoat: 0.28,
+      clearcoatRoughness: 0.34,
+      envMapIntensity: 1.05,
     })
   );
   const matCarpet = track(
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshPhysicalMaterial({
       color: 0xffffff,
       map: textures.carpet,
-      bumpMap: textures.carpetBump,
-      bumpScale: 0.024,
-      roughness: 0.94,
+      normalMap: textures.carpetNormal,
+      normalScale: new THREE.Vector2(0.55, 0.55),
+      roughness: 0.95,
       metalness: 0.0,
+      sheen: 0.65,
+      sheenRoughness: 0.78,
+      sheenColor: new THREE.Color(0x78282a),
     })
   );
   const matTile = track(
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshPhysicalMaterial({
       color: 0xffffff,
       map: textures.tile,
-      bumpMap: textures.tileBump,
-      bumpScale: 0.032,
+      normalMap: textures.tileNormal,
+      normalScale: new THREE.Vector2(0.75, 0.75),
       roughnessMap: textures.tileRoughness,
-      roughness: 0.92,
-      metalness: 0.1,
-      envMapIntensity: 1.55,
+      roughness: 0.88,
+      metalness: 0.08,
+      clearcoat: 0.48,
+      clearcoatRoughness: 0.2,
+      envMapIntensity: 1.25,
     })
   );
   const matConcrete = track(
     new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: textures.concrete,
-      bumpMap: textures.concreteBump,
-      bumpScale: 0.048,
+      normalMap: textures.concreteNormal,
+      normalScale: new THREE.Vector2(0.95, 0.95),
       roughnessMap: textures.concreteRoughness,
       roughness: 0.98,
-      metalness: 0.05,
-      envMapIntensity: 1.1,
+      metalness: 0.04,
+      envMapIntensity: 0.75,
     })
   );
   const matCobblestone = track(
-    new THREE.MeshStandardMaterial({
-      color: 0xffffff,
+    new THREE.MeshPhysicalMaterial({
+      color: 0xd4dae2,
       map: textures.cobblestone,
-      bumpMap: textures.cobblestoneBump,
-      bumpScale: 0.055,
+      normalMap: textures.cobblestoneNormal,
+      normalScale: new THREE.Vector2(0.85, 0.85),
       roughnessMap: textures.cobblestoneRoughness,
-      roughness: 0.9,
-      metalness: 0.14,
-      envMapIntensity: 1.7,
+      roughness: 0.88,
+      metalness: 0.08,
+      clearcoat: 0.42,
+      clearcoatRoughness: 0.26,
+      envMapIntensity: 1.05,
     })
   );
   const matPlaster = track(
     new THREE.MeshStandardMaterial({
       color: 0xe2dad0,
       map: textures.plasterWall,
-      bumpMap: textures.plasterBump,
-      bumpScale: 0.036,
+      normalMap: textures.plasterNormal,
+      normalScale: new THREE.Vector2(0.75, 0.75),
       roughnessMap: textures.plasterRoughness,
-      roughness: 0.96,
-      metalness: 0.03,
-      envMapIntensity: 0.85,
+      roughness: 0.98,
+      metalness: 0.02,
+      envMapIntensity: 0.55,
     })
   );
   const matBrick = track(
     new THREE.MeshStandardMaterial({
       color: 0xd0c9c0,
       map: textures.brickWall,
-      bumpMap: textures.brickBump,
-      bumpScale: 0.052,
+      normalMap: textures.brickNormal,
+      normalScale: new THREE.Vector2(1.0, 1.0),
       roughnessMap: textures.brickRoughness,
-      roughness: 0.96,
-      metalness: 0.04,
-      envMapIntensity: 0.9,
+      roughness: 0.98,
+      metalness: 0.02,
+      envMapIntensity: 0.52,
     })
   );
   const matDarkWood = track(
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshPhysicalMaterial({
       color: 0x3b2618,
-      bumpMap: textures.woodBump,
-      bumpScale: 0.022,
-      roughness: 0.56,
-      metalness: 0.08,
-      envMapIntensity: 1.15,
+      normalMap: textures.woodNormal,
+      normalScale: new THREE.Vector2(0.45, 0.45),
+      roughness: 0.62,
+      metalness: 0.06,
+      clearcoat: 0.14,
+      clearcoatRoughness: 0.42,
+      envMapIntensity: 0.72,
     })
   );
   const matAgedWood = track(
     new THREE.MeshStandardMaterial({
       color: 0x573d29,
-      bumpMap: textures.woodBump,
-      bumpScale: 0.025,
+      normalMap: textures.woodNormal,
+      normalScale: new THREE.Vector2(0.5, 0.5),
       roughness: 0.72,
       metalness: 0.05,
-      envMapIntensity: 0.95,
+      envMapIntensity: 1.0,
     })
   );
   const matIron = track(
     new THREE.MeshStandardMaterial({
       color: 0x24282e,
-      roughness: 0.42,
-      metalness: 0.82,
-      envMapIntensity: 1.35,
+      roughness: 0.4,
+      metalness: 0.84,
+      envMapIntensity: 1.45,
     })
   );
   const matRust = track(
     new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: textures.rustedMetal,
-      bumpMap: textures.rustedMetalBump,
-      bumpScale: 0.04,
+      normalMap: textures.rustedMetalNormal,
+      normalScale: new THREE.Vector2(0.95, 0.95),
       roughnessMap: textures.rustedMetalRoughness,
-      roughness: 0.95,
-      metalness: 0.56,
-      envMapIntensity: 1.25,
+      roughness: 0.94,
+      metalness: 0.58,
+      envMapIntensity: 1.32,
     })
   );
   const matBrass = track(
     new THREE.MeshStandardMaterial({
       color: 0xc99c4c,
-      roughness: 0.24,
-      metalness: 0.88,
-      envMapIntensity: 1.55,
+      roughness: 0.22,
+      metalness: 0.9,
+      envMapIntensity: 1.65,
     })
   );
   const matFabric = track(
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshPhysicalMaterial({
       color: 0x5e2b2b,
       roughness: 0.92,
       metalness: 0.0,
+      sheen: 0.72,
+      sheenRoughness: 0.68,
+      sheenColor: new THREE.Color(0x964444),
     })
   );
   const matVelvet = track(
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshPhysicalMaterial({
       color: 0x2a3d38,
-      roughness: 0.9,
+      roughness: 0.88,
       metalness: 0.02,
+      sheen: 0.82,
+      sheenRoughness: 0.62,
+      sheenColor: new THREE.Color(0x4f786e),
     })
   );
   const matCeramic = track(
@@ -494,6 +511,12 @@ export function buildMansionScene(
     crown1Inst.setColorAt(idx, tint);
     crown2Inst.setColorAt(idx, tint);
   });
+  trunkInst.castShadow = true;
+  trunkInst.receiveShadow = true;
+  crown1Inst.castShadow = true;
+  crown1Inst.receiveShadow = true;
+  crown2Inst.castShadow = true;
+  crown2Inst.receiveShadow = true;
   trunkInst.computeBoundingSphere();
   crown1Inst.computeBoundingSphere();
   crown2Inst.computeBoundingSphere();
@@ -781,14 +804,18 @@ export function buildMansionScene(
   // 3c. REFLECTIVE WET PUDDLES, CORNER COBWEBS & ABANDONED DEBRIS
   // =========================================================================
   const matPuddle = track(
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshPhysicalMaterial({
       color: 0x26323c,
       alphaMap: textures.puddleMask,
       transparent: true,
-      opacity: 0.72,
-      roughness: 0.05,
-      metalness: 0.62,
-      envMapIntensity: 2.6,
+      opacity: 0.74,
+      roughness: 0.04,
+      metalness: 0.58,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.04,
+      ior: 1.333,
+      reflectivity: 0.95,
+      envMapIntensity: 2.8,
       depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -1,
@@ -1008,6 +1035,7 @@ export function buildMansionScene(
   if (fencePicketMatrices.length > 0) {
     const picketGeo = track(new THREE.CylinderGeometry(0.028, 0.032, 2.55, 5));
     const picketInst = new THREE.InstancedMesh(picketGeo, matIron, fencePicketMatrices.length);
+    picketInst.castShadow = true;
     for (let i = 0; i < fencePicketMatrices.length; i++) {
       picketInst.setMatrixAt(i, fencePicketMatrices[i]);
     }
@@ -1110,6 +1138,7 @@ export function buildMansionScene(
   if (balustradePostMatrices.length > 0) {
     const postGeo = track(new THREE.CylinderGeometry(0.03, 0.035, 0.94, 6));
     const postInst = new THREE.InstancedMesh(postGeo, matAgedWood, balustradePostMatrices.length);
+    postInst.castShadow = true;
     for (let i = 0; i < balustradePostMatrices.length; i++) {
       postInst.setMatrixAt(i, balustradePostMatrices[i]);
     }
@@ -1283,6 +1312,12 @@ export function buildMansionScene(
     rightDoorPivot.add(dR, hR);
 
     g.add(backPanel, leftSide, rightSide, basePanel, crown, leftDoorPivot, rightDoorPivot);
+    g.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+      }
+    });
 
     const hit = new THREE.Mesh(track(new THREE.BoxGeometry(1.6, 2.4, 1.2)), matInvisibleHit);
     hit.position.y = 1.2;
@@ -1328,6 +1363,12 @@ export function buildMansionScene(
     const pillow = new THREE.Mesh(track(new THREE.BoxGeometry(1.1, 0.16, 0.42)), matPillow);
     pillow.position.set(0, 1.12, -0.78);
     g.add(frame, mattress, headboard, pillow);
+    g.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+      }
+    });
 
     const hit = new THREE.Mesh(track(new THREE.BoxGeometry(2.1, 1.85, 2.3)), matInvisibleHit);
     hit.position.y = 0.925;
@@ -1642,6 +1683,14 @@ export function buildMansionScene(
       }
     }
 
+    if (p.kind !== 'painting') {
+      g.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          obj.castShadow = true;
+          obj.receiveShadow = true;
+        }
+      });
+    }
     root.add(g);
   };
 
@@ -1693,6 +1742,8 @@ export function buildMansionScene(
     for (const px of [-2.45, 2.45]) {
       const pil = new THREE.Mesh(pilGeo, matDarkWood);
       pil.position.set(px, (FLOOR_HEIGHT - 0.18) * 0.5, 1.4);
+      pil.castShadow = true;
+      pil.receiveShadow = true;
       const base = new THREE.Mesh(capGeo, matDarkWood);
       base.position.set(px, 0.11, 1.4);
       const cap = new THREE.Mesh(capGeo, matDarkWood);
@@ -1715,6 +1766,7 @@ export function buildMansionScene(
       blade.position.set(Math.cos(a) * 0.72, -0.02, Math.sin(a) * 0.72);
       blade.rotation.y = -a;
       blade.rotation.x = 0.14;
+      blade.castShadow = true;
       ceilingFan.add(blade);
     }
     ceilingFan.add(rod, motor);
@@ -1787,17 +1839,24 @@ export function buildMansionScene(
   const waterPlane = new THREE.Mesh(
     track(new THREE.PlaneGeometry(11.6, 7.6)),
     track(
-      new THREE.MeshStandardMaterial({
+      new THREE.MeshPhysicalMaterial({
         color: 0x16383d,
-        roughness: 0.14,
-        metalness: 0.35,
+        normalMap: textures.concreteNormal,
+        normalScale: new THREE.Vector2(0.14, 0.14),
+        roughness: 0.08,
+        metalness: 0.25,
+        clearcoat: 0.96,
+        clearcoatRoughness: 0.05,
+        ior: 1.333,
+        envMapIntensity: 2.3,
         transparent: true,
-        opacity: 0.78,
+        opacity: 0.8,
       })
     )
   );
   waterPlane.rotation.x = -Math.PI / 2;
   waterPlane.position.set(10, -FLOOR_HEIGHT + 0.34, 0);
+  waterPlane.receiveShadow = true;
   root.add(waterPlane);
 
   // =========================================================================
@@ -1815,6 +1874,7 @@ export function buildMansionScene(
     for (let i = 0; i < 8; i++) {
       const p = new THREE.Mesh(picketGeo, matIron);
       p.position.set(dir * (0.2 + i * 0.38), 1.72, 0);
+      p.castShadow = true;
       g.add(p);
     }
     return g;
@@ -1829,6 +1889,8 @@ export function buildMansionScene(
   for (const gx of [-3.55, 3.55]) {
     const gp = new THREE.Mesh(gatePillarGeo, matBrick);
     gp.position.set(gx, 1.9, 32.0);
+    gp.castShadow = true;
+    gp.receiveShadow = true;
     const cap = new THREE.Mesh(track(new THREE.BoxGeometry(1.05, 0.25, 1.05)), matConcrete);
     cap.position.set(gx, 3.9, 32.0);
     root.add(gp, cap);
@@ -1839,7 +1901,14 @@ export function buildMansionScene(
   escapeCarGroup.position.set(22.0, 0, -8.5);
   {
     const carBodyMat = track(
-      new THREE.MeshStandardMaterial({ color: 0x3b4846, roughness: 0.42, metalness: 0.65 })
+      new THREE.MeshPhysicalMaterial({
+        color: 0x3b4846,
+        roughness: 0.32,
+        metalness: 0.68,
+        clearcoat: 0.92,
+        clearcoatRoughness: 0.12,
+        envMapIntensity: 1.85,
+      })
     );
     const tireMat = track(new THREE.MeshStandardMaterial({ color: 0x161719, roughness: 0.9 }));
     const headLightMat = track(
@@ -1993,6 +2062,8 @@ export function buildMansionScene(
     const hitGeo =
       def.id === 'secret_laboratory'
         ? track(new THREE.BoxGeometry(1.25, 1.35, 0.95))
+        : def.id === 'electrical_power' || def.id === 'security_system' || def.id === 'archive_code'
+        ? track(new THREE.BoxGeometry(0.56, 1.45, 1.25))
         : track(new THREE.BoxGeometry(1.8, 1.8, 1.8));
     const hitMesh = new THREE.Mesh(hitGeo, matInvisibleHit);
     hitMesh.userData = { interactKind: def.id.startsWith('escape_') ? 'escape' : 'puzzle', id: def.id };

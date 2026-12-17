@@ -183,15 +183,29 @@ test('PerfOptimizer resolves budgets, selects top-N sconces, pools noise events,
   assert.equal(mobileMed.textureSize, 256);
   assert.equal(mobileMed.moonShadowMapSize, 512);
   assert.equal(mobileMed.flashlightShadowsEnabled, false);
+  assert.equal(mobileMed.postProcessingEnabled, false);
 
   const desktopHigh = resolveRenderBudget('high', false, false, 16, 4096);
   assert.equal(desktopHigh.textureSize, 512);
   assert.equal(desktopHigh.anisotropy, 4);
   assert.equal(desktopHigh.flashlightShadowsEnabled, true);
+  assert.equal(desktopHigh.moonShadowMapSize, 2048);
+  assert.equal(desktopHigh.flashlightShadowMapSize, 1024);
+  assert.equal(desktopHigh.postProcessingEnabled, true);
+  assert.equal(desktopHigh.bloomEnabled, true);
+
+  const desktopUltra = resolveRenderBudget('ultra', false, false, 16, 4096);
+  assert.equal(desktopUltra.textureSize, 1024);
+  assert.equal(desktopUltra.moonShadowMapSize, 2048);
+  assert.equal(desktopUltra.flashlightShadowMapSize, 1024);
+  assert.equal(desktopUltra.postProcessingEnabled, true);
+  assert.equal(desktopUltra.bloomEnabled, true);
 
   const swBudget = resolveRenderBudget('ultra', false, true, 16, 4096);
   assert.equal(swBudget.moonShadowsEnabled, false);
   assert.equal(swBudget.maxPixelRatio, 1);
+  assert.equal(swBudget.postProcessingEnabled, false);
+  assert.equal(swBudget.bloomEnabled, false);
 
   // Zero-GC sconce selector selects closest 4 sorted ascending
   const selector = new SconceLightSelector<{ id: string; pos: { x: number; y: number; z: number } }>(4);

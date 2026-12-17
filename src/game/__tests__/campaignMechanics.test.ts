@@ -304,9 +304,11 @@ test('All collectible items and puzzle stations have non-overlapping hitboxes an
 
   // 2. No puzzle station hitMesh box engulfs or overlaps any collectible item sphere
   for (const st of blueprint.puzzleStations) {
-    const hx = st.id === 'secret_laboratory' ? 0.625 : 0.9;
-    const hy = st.id === 'secret_laboratory' ? 0.675 : 0.9;
-    const hz = st.id === 'secret_laboratory' ? 0.475 : 0.9;
+    const isWallPanel =
+      st.id === 'electrical_power' || st.id === 'security_system' || st.id === 'archive_code';
+    const hx = st.id === 'secret_laboratory' ? 0.625 : isWallPanel ? 0.28 : 0.9;
+    const hy = st.id === 'secret_laboratory' ? 0.675 : isWallPanel ? 0.725 : 0.9;
+    const hz = st.id === 'secret_laboratory' ? 0.475 : isWallPanel ? 0.625 : 0.9;
 
     for (const item of ITEM_CATALOG) {
       const cx = Math.max(st.position.x - hx, Math.min(item.initialPosition.x, st.position.x + hx));

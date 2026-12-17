@@ -58,6 +58,12 @@ export function getCurrentObjective(
       ? 'Unlock the Guest Bedroom door with the Guest Room Key.'
       : 'Search the Guest Bedroom for the Guest Room Key.';
   }
+  if (puzzles.carPartsInstalled.length > 0 && puzzles.generator) {
+    return 'Finish repairing and starting the Vintage Escape Sedan in the East Garage Annex to escape.';
+  }
+  if (puzzles.tunnelStepsCompleted.length > 0 && puzzles.water_system) {
+    return 'Finish opening the Underground Tunnel Exit beneath the Basement Workshop to escape.';
+  }
   if (!puzzles.electrical_power) {
     const missing = 2 - puzzles.electricalComponentsInstalled.length;
     return `Restore Mansion Power: install ${missing} missing breaker part${missing > 1 ? 's' : ''} (Fuse in Study, Wire in Pantry) at the Hall Panel.`;

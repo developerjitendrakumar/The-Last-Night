@@ -46,7 +46,7 @@ export function getZoneAtmosphere(
         fogDensity: 0.04,
         hemiIntensity: powerRestored ? 0.62 : 0.46,
         moonIntensity: 0.28 + flash * 0.35,
-        envIntensity: 0.3,
+        envIntensity: 0.38,
       };
     case 'attic':
       return {
@@ -54,7 +54,7 @@ export function getZoneAtmosphere(
         fogDensity: 0.032,
         hemiIntensity: 0.62 + flash * 0.28,
         moonIntensity: 1.0 + flash * 1.4,
-        envIntensity: 0.32,
+        envIntensity: 0.4,
       };
     case 'upper':
       return {
@@ -62,7 +62,7 @@ export function getZoneAtmosphere(
         fogDensity: 0.027,
         hemiIntensity: (powerRestored ? 0.76 : 0.62) + flash * 0.25,
         moonIntensity: 1.1 + flash * 1.3,
-        envIntensity: 0.35,
+        envIntensity: 0.44,
       };
     case 'outdoor':
       return {
@@ -70,7 +70,7 @@ export function getZoneAtmosphere(
         fogDensity: 0.022,
         hemiIntensity: 0.86 + flash * 0.65,
         moonIntensity: 1.38 + flash * 2.2,
-        envIntensity: 0.44 + flash * 0.2,
+        envIntensity: 0.54 + flash * 0.22,
       };
     case 'ground':
     default:
@@ -79,7 +79,7 @@ export function getZoneAtmosphere(
         fogDensity: 0.025,
         hemiIntensity: (powerRestored ? 0.78 : 0.66) + flash * 0.22,
         moonIntensity: 1.1 + flash * 1.25,
-        envIntensity: 0.36,
+        envIntensity: 0.45,
       };
   }
 }

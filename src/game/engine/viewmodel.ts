@@ -77,9 +77,9 @@ export class PlayerViewmodel {
     const woodMat = track(
       new THREE.MeshStandardMaterial({
         color: 0x563922,
-        bumpMap: textures?.woodBump ?? null,
-        bumpScale: 0.022,
-        roughness: 0.82,
+        normalMap: textures?.woodNormal ?? null,
+        normalScale: new THREE.Vector2(0.5, 0.5),
+        roughness: 0.78,
         metalness: 0.04,
       })
     );
@@ -87,10 +87,10 @@ export class PlayerViewmodel {
       new THREE.MeshStandardMaterial({ color: 0x7a2324, roughness: 0.52, metalness: 0.18 })
     );
     const copperMat = track(
-      new THREE.MeshStandardMaterial({ color: 0x9c5e2c, roughness: 0.36, metalness: 0.8 })
+      new THREE.MeshStandardMaterial({ color: 0x9c5e2c, roughness: 0.34, metalness: 0.82 })
     );
     const blueCardMat = track(
-      new THREE.MeshStandardMaterial({ color: 0x2b7cb3, roughness: 0.28, metalness: 0.28 })
+      new THREE.MeshStandardMaterial({ color: 0x2b7cb3, roughness: 0.26, metalness: 0.3 })
     );
     const greenMat = track(
       new THREE.MeshStandardMaterial({ color: 0x357252, roughness: 0.48, metalness: 0.24 })
@@ -100,20 +100,23 @@ export class PlayerViewmodel {
     );
     const skinMat = track(
       new THREE.MeshStandardMaterial({
-        color: 0x9d7a62,
-        bumpMap: textures?.keeperSkinBump ?? null,
-        bumpScale: 0.01,
-        roughness: 0.76,
+        color: 0x7e6250,
+        normalMap: textures?.keeperSkinNormal ?? null,
+        normalScale: new THREE.Vector2(0.32, 0.32),
+        roughness: 0.82,
         metalness: 0.02,
       })
     );
     const sleeveMat = track(
-      new THREE.MeshStandardMaterial({
+      new THREE.MeshPhysicalMaterial({
         color: 0x191c22,
-        bumpMap: textures?.keeperCoatBump ?? null,
-        bumpScale: 0.015,
-        roughness: 0.9,
+        normalMap: textures?.keeperCoatNormal ?? null,
+        normalScale: new THREE.Vector2(0.42, 0.42),
+        roughness: 0.88,
         metalness: 0.04,
+        sheen: 0.6,
+        sheenRoughness: 0.75,
+        sheenColor: new THREE.Color(0x3a404e),
       })
     );
 

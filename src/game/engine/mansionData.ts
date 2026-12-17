@@ -620,12 +620,12 @@ export function buildMansionBlueprint(): MansionBlueprint {
     { id: 'prop_living_painting', kind: 'painting', floor: 'ground', x: -10.2, y: 2.75, z: 3.76, width: 1.5, height: 1.0, depth: 0.08, solid: false },
 
     // Dining Room (grand banquet table + chairs + sideboard)
-    { id: 'prop_dining_table', kind: 'table', floor: 'ground', x: 0, y: 0, z: -9.8, width: 1.9, height: 0.82, depth: 4.8, solid: true },
+    { id: 'prop_dining_table', kind: 'table', floor: 'ground', x: 0, y: 0, z: -9.8, width: 1.9, height: 0.82, depth: 4.2, solid: true },
     { id: 'prop_dining_sideboard', kind: 'cabinet', floor: 'ground', x: 3.35, y: 0, z: -10.2, width: 0.65, height: 1.05, depth: 2.2, solid: true },
     { id: 'prop_dining_painting', kind: 'painting', floor: 'ground', x: 3.78, y: 2.2, z: -10.2, width: 0.08, height: 1.25, depth: 1.6, solid: false },
 
     // Main Kitchen & Pantry
-    { id: 'prop_kitchen_counter', kind: 'table', floor: 'ground', x: -10.0, y: 0, z: -6.2, width: 2.4, height: 0.82, depth: 1.0, solid: true },
+    { id: 'prop_kitchen_counter', kind: 'table', floor: 'ground', x: -7.4, y: 0, z: -4.6, width: 2.2, height: 0.82, depth: 1.0, solid: true },
     { id: 'prop_kitchen_stove', kind: 'stove', floor: 'ground', x: -14.8, y: 0, z: -4.8, width: 1.1, height: 1.25, depth: 1.5, solid: true },
     { id: 'prop_kitchen_cabinet', kind: 'cabinet', floor: 'ground', x: -5.4, y: 0, z: -6.8, width: 1.8, height: 1.95, depth: 0.72, solid: true, blocksVision: true },
     { id: 'prop_pantry_table', kind: 'table', floor: 'ground', x: -13.6, y: 0, z: -9.8, width: 1.6, height: 0.85, depth: 0.8, solid: true },
@@ -647,7 +647,7 @@ export function buildMansionBlueprint(): MansionBlueprint {
     { id: 'prop_cons_planter_1', kind: 'planter', floor: 'ground', x: 13.8, y: 0, z: 12.4, width: 1.6, height: 1.4, depth: 1.1, solid: true },
     { id: 'prop_cons_planter_2', kind: 'planter', floor: 'ground', x: 9.8, y: 0, z: 12.6, width: 1.5, height: 1.3, depth: 1.0, solid: true },
     { id: 'prop_cons_bench', kind: 'table', floor: 'ground', x: 5.4, y: 0, z: 12.8, width: 1.4, height: 0.78, depth: 0.75, solid: true },
-    { id: 'prop_garage_crate', kind: 'crate_stack', floor: 'ground', x: 14.5, y: 0, z: -12.6, width: 0.95, height: 0.44, depth: 0.95, solid: true },
+    { id: 'prop_garage_crate', kind: 'crate_stack', floor: 'ground', x: 13.8, y: 0, z: -13.25, width: 0.95, height: 0.44, depth: 0.95, solid: true },
     { id: 'prop_garage_barrels', kind: 'barrel', floor: 'ground', x: 6.2, y: 0, z: -12.4, width: 1.3, height: 1.05, depth: 0.8, solid: true },
 
     // --- UPPER FLOOR ---
@@ -669,7 +669,7 @@ export function buildMansionBlueprint(): MansionBlueprint {
     { id: 'prop_uhall_painting', kind: 'painting', floor: 'upper', x: 0, y: H + 2.2, z: -13.78, width: 1.5, height: 1.2, depth: 0.08, solid: false },
 
     // --- BASEMENT ---
-    { id: 'prop_work_bench', kind: 'table', floor: 'basement', x: -12.2, y: -H, z: -7.4, width: 2.4, height: 0.8, depth: 1.0, solid: true },
+    { id: 'prop_work_bench', kind: 'table', floor: 'basement', x: -12.2, y: -H, z: -6.4, width: 2.4, height: 0.8, depth: 1.0, solid: true },
     { id: 'prop_work_barrels', kind: 'barrel', floor: 'basement', x: -14.2, y: -H, z: -10.5, width: 1.4, height: 1.05, depth: 1.0, solid: true },
     { id: 'prop_mech_bench', kind: 'table', floor: 'basement', x: 11.4, y: -H, z: -7.6, width: 1.6, height: 0.78, depth: 0.9, solid: true },
     { id: 'prop_mech_boiler', kind: 'boiler', floor: 'basement', x: 13.8, y: -H, z: -10.2, width: 2.2, height: 2.4, depth: 1.8, solid: true, blocksVision: true },
@@ -684,7 +684,7 @@ export function buildMansionBlueprint(): MansionBlueprint {
     { id: 'prop_attic_crates_w', kind: 'crate_stack', floor: 'attic', x: -11.5, y: atticY, z: 0.4, width: 1.6, height: 1.3, depth: 1.2, solid: true },
     { id: 'prop_attic_hid_tbl', kind: 'table', floor: 'attic', x: 10.6, y: atticY, z: 5.8, width: 1.4, height: 0.7, depth: 0.9, solid: true },
     { id: 'prop_attic_obs_tbl', kind: 'table', floor: 'attic', x: 8.4, y: atticY, z: -6.5, width: 1.4, height: 0.68, depth: 0.9, solid: true },
-    { id: 'prop_attic_main_tbl', kind: 'table', floor: 'attic', x: 2.2, y: atticY, z: 5.5, width: 1.2, height: 0.7, depth: 0.8, solid: true },
+    { id: 'prop_attic_main_tbl', kind: 'table', floor: 'attic', x: 2.2, y: atticY, z: 6.8, width: 1.2, height: 0.7, depth: 0.8, solid: true },
     { id: 'prop_attic_roof_crates', kind: 'crate_stack', floor: 'attic', x: -11.6, y: atticY, z: 6.4, width: 1.6, height: 1.25, depth: 1.2, solid: true },
 
     // --- OUTDOOR (Garage Shelter Pillars, Mechanic Benches, Garden Benches & Hedges) ---
@@ -899,7 +899,7 @@ export function buildMansionBlueprint(): MansionBlueprint {
       prompt: 'Use Security Override Terminal',
       floor: 'upper',
       roomId: 'upper_hallway',
-      position: { x: 3.55, y: H + 1.45, z: -2.0 },
+      position: { x: 3.55, y: H + 1.45, z: -3.2 },
       requiredItems: ['security_card'],
       requiredPuzzles: ['generator'],
     },
@@ -965,22 +965,24 @@ export function buildMansionBlueprint(): MansionBlueprint {
   // =========================================================================
   const navNodes: NavNode[] = [
     // Ground Floor (14 rooms)
-    { id: 'g_guest', floor: 'ground', roomId: 'guest_bedroom', x: -11.5, y: 0, z: 8.0, neighbors: ['g_mainbed'] },
-    { id: 'g_mainbed', floor: 'ground', roomId: 'main_bedroom', x: -6.0, y: 0, z: 7.8, neighbors: ['g_guest', 'g_bath', 'g_hall_s'] },
-    { id: 'g_bath', floor: 'ground', roomId: 'ground_bathroom', x: -5.8, y: 0, z: 11.4, neighbors: ['g_mainbed'] },
-    { id: 'g_hall_s', floor: 'ground', roomId: 'entrance_hall', x: 0, y: 0, z: 8.5, neighbors: ['g_mainbed', 'g_hall_n', 'g_storage', 'o_courtyard'], isPatrolPoint: true },
-    { id: 'g_hall_n', floor: 'ground', roomId: 'entrance_hall', x: 0, y: 0, z: 2.0, neighbors: ['g_hall_s', 'g_living', 'g_library', 'g_stair_mid', 'g_stair_aisle_e'], isPatrolPoint: true },
-    { id: 'g_stair_aisle_e', floor: 'ground', roomId: 'grand_staircase', x: 2.9, y: 0, z: -2.4, neighbors: ['g_hall_n', 'g_dining'] },
-    { id: 'g_living', floor: 'ground', roomId: 'living_room', x: -8.5, y: 0, z: 0.8, neighbors: ['g_hall_n', 'g_kitchen'], isPatrolPoint: true },
+    { id: 'g_guest', floor: 'ground', roomId: 'guest_bedroom', x: -11.5, y: 0, z: 7.0, neighbors: ['g_mainbed'] },
+    { id: 'g_mainbed', floor: 'ground', roomId: 'main_bedroom', x: -6.0, y: 0, z: 7.0, neighbors: ['g_guest', 'g_bath', 'g_hall_s'] },
+    { id: 'g_bath', floor: 'ground', roomId: 'ground_bathroom', x: -6.0, y: 0, z: 11.4, neighbors: ['g_mainbed'] },
+    { id: 'g_hall_s', floor: 'ground', roomId: 'entrance_hall', x: 0, y: 0, z: 7.0, neighbors: ['g_mainbed', 'g_hall_n', 'g_storage', 'o_courtyard'], isPatrolPoint: true },
+    { id: 'g_hall_n', floor: 'ground', roomId: 'entrance_hall', x: 0, y: 0, z: 1.0, neighbors: ['g_hall_s', 'g_living', 'g_library', 'g_stair_mid', 'g_stair_aisle_e'], isPatrolPoint: true },
+    { id: 'g_stair_aisle_e', floor: 'ground', roomId: 'grand_staircase', x: 2.9, y: 0, z: -2.4, neighbors: ['g_hall_n', 'g_dining_s'] },
+    { id: 'g_living', floor: 'ground', roomId: 'living_room', x: -9.8, y: 0, z: 1.0, neighbors: ['g_hall_n', 'g_kitchen'], isPatrolPoint: true },
     { id: 'g_kitchen', floor: 'ground', roomId: 'main_kitchen', x: -10.0, y: 0, z: -4.2, neighbors: ['g_living', 'g_pantry'], isPatrolPoint: true },
-    { id: 'g_pantry', floor: 'ground', roomId: 'pantry', x: -10.0, y: 0, z: -10.2, neighbors: ['g_kitchen', 'g_dining_w'] },
-    { id: 'g_dining_w', floor: 'ground', roomId: 'dining_room', x: -2.4, y: 0, z: -10.0, neighbors: ['g_pantry', 'g_dining'] },
-    { id: 'g_dining', floor: 'ground', roomId: 'dining_room', x: 2.1, y: 0, z: -9.8, neighbors: ['g_dining_w', 'g_stair_aisle_e'], isPatrolPoint: true },
+    { id: 'g_pantry', floor: 'ground', roomId: 'pantry', x: -10.0, y: 0, z: -10.0, neighbors: ['g_kitchen', 'g_dining_w'] },
+    { id: 'g_dining_w', floor: 'ground', roomId: 'dining_room', x: -2.4, y: 0, z: -10.0, neighbors: ['g_pantry', 'g_dining_sw'] },
+    { id: 'g_dining_sw', floor: 'ground', roomId: 'dining_room', x: -2.2, y: 0, z: -6.7, neighbors: ['g_dining_w', 'g_dining_s'] },
+    { id: 'g_dining_s', floor: 'ground', roomId: 'dining_room', x: 2.1, y: 0, z: -6.7, neighbors: ['g_dining_sw', 'g_dining', 'g_stair_aisle_e'] },
+    { id: 'g_dining', floor: 'ground', roomId: 'dining_room', x: 2.1, y: 0, z: -9.8, neighbors: ['g_dining_s'], isPatrolPoint: true },
     { id: 'g_library', floor: 'ground', roomId: 'library', x: 10.0, y: 0, z: 0.5, neighbors: ['g_hall_n', 'g_study'], isPatrolPoint: true },
-    { id: 'g_study', floor: 'ground', roomId: 'study_room', x: 9.2, y: 0, z: -7.0, neighbors: ['g_library', 'g_garage_in'] },
+    { id: 'g_study', floor: 'ground', roomId: 'study_room', x: 10.0, y: 0, z: -7.0, neighbors: ['g_library', 'g_garage_in'] },
     { id: 'g_garage_in', floor: 'ground', roomId: 'garage_entrance', x: 10.0, y: 0, z: -12.0, neighbors: ['g_study', 'o_garage'] },
-    { id: 'g_storage', floor: 'ground', roomId: 'storage_room', x: 7.4, y: 0, z: 7.6, neighbors: ['g_hall_s', 'g_conservatory', 'g_base_top'] },
-    { id: 'g_conservatory', floor: 'ground', roomId: 'conservatory', x: 7.6, y: 0, z: 11.8, neighbors: ['g_storage'] },
+    { id: 'g_storage', floor: 'ground', roomId: 'storage_room', x: 7.4, y: 0, z: 7.0, neighbors: ['g_hall_s', 'g_conservatory', 'g_base_top'] },
+    { id: 'g_conservatory', floor: 'ground', roomId: 'conservatory', x: 6.8, y: 0, z: 11.4, neighbors: ['g_storage'] },
     { id: 'g_base_top', floor: 'ground', roomId: 'storage_room', x: 14.0, y: 0, z: 8.6, neighbors: ['g_storage', 'b_stair_mid'] },
 
     // Staircase Midpoint Bridges
@@ -989,48 +991,60 @@ export function buildMansionBlueprint(): MansionBlueprint {
     { id: 'a_stair_mid', floor: 'attic', roomId: 'main_attic', x: 0, y: H * 1.5, z: -9.9, neighbors: ['u_attic_bot', 'a_main_n'] },
 
     // Upper Floor (10 rooms)
-    { id: 'u_hall_n', floor: 'upper', roomId: 'upper_hallway', x: 0, y: H, z: -6.4, neighbors: ['g_stair_mid', 'u_hall_w', 'u_hall_e', 'u_music', 'u_master', 'u_attic_bot'], isPatrolPoint: true },
-    { id: 'u_hall_w', floor: 'upper', roomId: 'upper_hallway', x: -3.0, y: H, z: -2.0, neighbors: ['u_hall_n', 'u_hall_s', 'u_bath'] },
-    { id: 'u_hall_e', floor: 'upper', roomId: 'upper_hallway', x: 3.0, y: H, z: -2.0, neighbors: ['u_hall_n', 'u_hall_s', 'u_dressing'], isPatrolPoint: true },
-    { id: 'u_hall_s', floor: 'upper', roomId: 'upper_hallway', x: 0, y: H, z: 7.2, neighbors: ['u_hall_w', 'u_hall_e', 'u_childrens', 'u_archive', 'u_balcony'], isPatrolPoint: true },
-    { id: 'u_music', floor: 'upper', roomId: 'music_room', x: -8.5, y: H, z: -8.0, neighbors: ['u_hall_n', 'u_hidden'] },
-    { id: 'u_hidden', floor: 'upper', roomId: 'hidden_passage', x: -13.0, y: H, z: -1.0, neighbors: ['u_music', 'u_nursery'] },
-    { id: 'u_nursery', floor: 'upper', roomId: 'abandoned_nursery', x: -12.6, y: H, z: 5.4, neighbors: ['u_hidden', 'u_childrens'] },
-    { id: 'u_childrens', floor: 'upper', roomId: 'childrens_bedroom', x: -6.8, y: H, z: 7.6, neighbors: ['u_hall_s', 'u_nursery'] },
+    { id: 'u_hall_n', floor: 'upper', roomId: 'upper_hallway', x: 0, y: H, z: -8.0, neighbors: ['g_stair_mid', 'u_hall_nw', 'u_hall_ne', 'u_music', 'u_master'], isPatrolPoint: true },
+    { id: 'u_hall_nw', floor: 'upper', roomId: 'upper_hallway', x: -3.0, y: H, z: -6.4, neighbors: ['u_hall_n', 'u_hall_w', 'u_attic_land_w'] },
+    { id: 'u_hall_ne', floor: 'upper', roomId: 'upper_hallway', x: 3.0, y: H, z: -6.4, neighbors: ['u_hall_n', 'u_hall_e', 'u_attic_land_e'] },
+    { id: 'u_attic_land_w', floor: 'upper', roomId: 'upper_hallway', x: -2.6, y: H, z: -13.0, neighbors: ['u_attic_bot', 'u_hall_nw'] },
+    { id: 'u_attic_land_e', floor: 'upper', roomId: 'upper_hallway', x: 2.6, y: H, z: -13.0, neighbors: ['u_attic_bot', 'u_hall_ne'] },
+    { id: 'u_hall_w', floor: 'upper', roomId: 'upper_hallway', x: -3.0, y: H, z: 0.0, neighbors: ['u_hall_nw', 'u_hall_sw', 'u_bath'] },
+    { id: 'u_hall_sw', floor: 'upper', roomId: 'upper_hallway', x: -3.0, y: H, z: 7.6, neighbors: ['u_hall_w', 'u_hall_s', 'u_childrens'] },
+    { id: 'u_hall_e', floor: 'upper', roomId: 'upper_hallway', x: 3.0, y: H, z: -1.0, neighbors: ['u_hall_ne', 'u_hall_se', 'u_dressing'], isPatrolPoint: true },
+    { id: 'u_hall_se', floor: 'upper', roomId: 'upper_hallway', x: 3.0, y: H, z: 7.0, neighbors: ['u_hall_e', 'u_hall_s', 'u_archive'] },
+    { id: 'u_hall_s', floor: 'upper', roomId: 'upper_hallway', x: 0, y: H, z: 7.2, neighbors: ['u_hall_sw', 'u_hall_se', 'u_balcony'], isPatrolPoint: true },
+    { id: 'u_music', floor: 'upper', roomId: 'music_room', x: -8.5, y: H, z: -8.0, neighbors: ['u_hall_n', 'u_music_door'] },
+    { id: 'u_music_door', floor: 'upper', roomId: 'music_room', x: -13.0, y: H, z: -5.4, neighbors: ['u_music', 'u_hidden'] },
+    { id: 'u_hidden', floor: 'upper', roomId: 'hidden_passage', x: -13.0, y: H, z: -1.0, neighbors: ['u_music_door', 'u_nursery_n'] },
+    { id: 'u_nursery_n', floor: 'upper', roomId: 'abandoned_nursery', x: -13.0, y: H, z: 4.5, neighbors: ['u_hidden', 'u_nursery'] },
+    { id: 'u_nursery', floor: 'upper', roomId: 'abandoned_nursery', x: -11.2, y: H, z: 7.0, neighbors: ['u_nursery_n', 'u_childrens'] },
+    { id: 'u_childrens', floor: 'upper', roomId: 'childrens_bedroom', x: -6.8, y: H, z: 7.45, neighbors: ['u_hall_sw', 'u_nursery'] },
     { id: 'u_bath', floor: 'upper', roomId: 'upper_bathroom', x: -6.4, y: H, z: 0.0, neighbors: ['u_hall_w'] },
-    { id: 'u_master', floor: 'upper', roomId: 'master_bedroom', x: 8.6, y: H, z: -8.0, neighbors: ['u_hall_n', 'u_dressing'] },
+    { id: 'u_master', floor: 'upper', roomId: 'master_bedroom', x: 10.0, y: H, z: -8.0, neighbors: ['u_hall_n', 'u_dressing'] },
     { id: 'u_dressing', floor: 'upper', roomId: 'dressing_room', x: 10.0, y: H, z: -1.0, neighbors: ['u_hall_e', 'u_master'] },
-    { id: 'u_archive', floor: 'upper', roomId: 'locked_archive', x: 9.2, y: H, z: 7.2, neighbors: ['u_hall_s'] },
+    { id: 'u_archive', floor: 'upper', roomId: 'locked_archive', x: 9.2, y: H, z: 7.0, neighbors: ['u_hall_se'] },
     { id: 'u_balcony', floor: 'upper', roomId: 'balcony', x: 0, y: H, z: 13.8, neighbors: ['u_hall_s'] },
-    { id: 'u_attic_bot', floor: 'upper', roomId: 'upper_hallway', x: 0, y: H, z: -13.1, neighbors: ['u_hall_n', 'a_stair_mid'] },
+    { id: 'u_attic_bot', floor: 'upper', roomId: 'upper_hallway', x: 0, y: H, z: -13.1, neighbors: ['u_attic_land_w', 'u_attic_land_e', 'a_stair_mid'] },
 
     // Basement (8 rooms)
-    { id: 'b_water_pump', floor: 'basement', roomId: 'water_pump_room', x: 13.6, y: -H, z: 1.2, neighbors: ['b_stair_mid', 'b_hall_mid'] },
+    { id: 'b_water_pump', floor: 'basement', roomId: 'water_pump_room', x: 13.6, y: -H, z: 0.0, neighbors: ['b_stair_mid', 'b_hall_mid'] },
     { id: 'b_hall_mid', floor: 'basement', roomId: 'main_basement', x: 0, y: -H, z: 0.0, neighbors: ['b_water_pump', 'b_hall_n', 'b_hall_s', 'b_generator'], isPatrolPoint: true },
     { id: 'b_hall_n', floor: 'basement', roomId: 'main_basement', x: 0, y: -H, z: -8.0, neighbors: ['b_hall_mid', 'b_workshop', 'b_mechanical'] },
     { id: 'b_hall_s', floor: 'basement', roomId: 'main_basement', x: 0, y: -H, z: 8.0, neighbors: ['b_hall_mid', 'b_prison', 'b_lab'] },
     { id: 'b_generator', floor: 'basement', roomId: 'generator_room', x: -7.5, y: -H, z: 0.0, neighbors: ['b_hall_mid'] },
     { id: 'b_workshop', floor: 'basement', roomId: 'workshop', x: -9.2, y: -H, z: -8.0, neighbors: ['b_hall_n', 'b_tunnel'] },
     { id: 'b_tunnel', floor: 'basement', roomId: 'storage_tunnels', x: -20.0, y: -H, z: -8.0, neighbors: ['b_workshop'] },
-    { id: 'b_prison', floor: 'basement', roomId: 'prison_cells', x: -9.0, y: -H, z: 7.6, neighbors: ['b_hall_s'] },
+    { id: 'b_prison', floor: 'basement', roomId: 'prison_cells', x: -9.0, y: -H, z: 8.0, neighbors: ['b_hall_s'] },
     { id: 'b_mechanical', floor: 'basement', roomId: 'mechanical_room', x: 8.6, y: -H, z: -8.0, neighbors: ['b_hall_n'] },
     { id: 'b_lab', floor: 'basement', roomId: 'secret_laboratory', x: 6.4, y: -H, z: 8.0, neighbors: ['b_hall_s'] },
 
     // Attic (5 rooms)
     { id: 'a_main_n', floor: 'attic', roomId: 'main_attic', x: 0, y: atticY, z: -6.2, neighbors: ['a_stair_mid', 'a_main_mid'] },
-    { id: 'a_main_mid', floor: 'attic', roomId: 'main_attic', x: 0, y: atticY, z: -2.6, neighbors: ['a_main_n', 'a_storage', 'a_obs', 'a_main_s'] },
-    { id: 'a_main_s', floor: 'attic', roomId: 'main_attic', x: 0, y: atticY, z: 4.8, neighbors: ['a_main_mid', 'a_rooftop', 'a_hidden'] },
+    { id: 'a_main_mid', floor: 'attic', roomId: 'main_attic', x: 0, y: atticY, z: -3.0, neighbors: ['a_main_n', 'a_storage', 'a_obs', 'a_main_s'] },
+    { id: 'a_main_s', floor: 'attic', roomId: 'main_attic', x: 0, y: atticY, z: 5.0, neighbors: ['a_main_mid', 'a_rooftop', 'a_hidden'] },
     { id: 'a_storage', floor: 'attic', roomId: 'attic_storage', x: -8.5, y: atticY, z: -3.0, neighbors: ['a_main_mid'] },
     { id: 'a_rooftop', floor: 'attic', roomId: 'rooftop_access', x: -8.5, y: atticY, z: 5.0, neighbors: ['a_main_s'] },
     { id: 'a_obs', floor: 'attic', roomId: 'secret_observation_room', x: 8.5, y: atticY, z: -3.0, neighbors: ['a_main_mid'] },
     { id: 'a_hidden', floor: 'attic', roomId: 'hidden_attic_room', x: 8.2, y: atticY, z: 5.0, neighbors: ['a_main_s'] },
 
-    // Outdoor (4 zones, routing cleanly around exterior walls)
-    { id: 'o_courtyard', floor: 'outdoor', roomId: 'courtyard', x: 0, y: 0, z: 16.5, neighbors: ['g_hall_s', 'o_garden', 'o_gate', 'o_east_path'] },
+    // Outdoor (4 zones, routing cleanly around porch columns & courtyard fountain)
+    { id: 'o_courtyard', floor: 'outdoor', roomId: 'courtyard', x: 0, y: 0, z: 16.5, neighbors: ['g_hall_s', 'o_courtyard_nw', 'o_east_path'] },
+    { id: 'o_courtyard_nw', floor: 'outdoor', roomId: 'courtyard', x: -4.2, y: 0, z: 16.5, neighbors: ['o_courtyard', 'o_courtyard_w'] },
+    { id: 'o_courtyard_w', floor: 'outdoor', roomId: 'courtyard', x: -4.2, y: 0, z: 19.5, neighbors: ['o_courtyard_nw', 'o_garden', 'o_courtyard_sw'] },
+    { id: 'o_courtyard_sw', floor: 'outdoor', roomId: 'courtyard', x: -4.2, y: 0, z: 23.2, neighbors: ['o_courtyard_w', 'o_courtyard_s'] },
+    { id: 'o_courtyard_s', floor: 'outdoor', roomId: 'courtyard', x: 0, y: 0, z: 23.2, neighbors: ['o_courtyard_sw', 'o_gate'] },
     { id: 'o_east_path', floor: 'outdoor', roomId: 'courtyard', x: 19.5, y: 0, z: 16.5, neighbors: ['o_courtyard', 'o_garage'] },
-    { id: 'o_garden', floor: 'outdoor', roomId: 'garden', x: -21.0, y: 0, z: 14.2, neighbors: ['o_courtyard'] },
+    { id: 'o_garden', floor: 'outdoor', roomId: 'garden', x: -21.0, y: 0, z: 14.2, neighbors: ['o_courtyard_w'] },
     { id: 'o_garage', floor: 'outdoor', roomId: 'garage_exterior', x: 19.5, y: 0, z: -12.0, neighbors: ['g_garage_in', 'o_east_path'] },
-    { id: 'o_gate', floor: 'outdoor', roomId: 'forest_pathway', x: 0, y: 0, z: 29.0, neighbors: ['o_courtyard'] },
+    { id: 'o_gate', floor: 'outdoor', roomId: 'forest_pathway', x: 0, y: 0, z: 29.0, neighbors: ['o_courtyard_s'] },
   ];
 
   // =========================================================================
