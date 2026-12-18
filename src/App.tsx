@@ -43,8 +43,14 @@ export default function App() {
       const inspectKeeper = params.get('keeper');
       const inspectRoom = params.get('room');
       const showcaseMode = params.get('showcase');
+      const jumpscareParam = params.get('jumpscare');
+      const fxParam = params.get('fx');
       if (storyParam && storyParam !== 'intro') {
         engine.positionStoryShowcase(storyParam);
+      } else if (jumpscareParam) {
+        engine.positionHallwayJumpscareShowcase(jumpscareParam);
+      } else if (fxParam) {
+        engine.positionScreenEffectsShowcase(fxParam);
       } else if (showcaseMode) {
         engine.positionGameplayShowcase(showcaseMode);
       } else if (inspectKeeper) {

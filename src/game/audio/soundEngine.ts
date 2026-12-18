@@ -7,6 +7,12 @@ import {
   type KeeperSpeechOptions,
   type KeeperVoiceCategory,
 } from './keeperVoice';
+import {
+  type FloorSurface,
+  type KeeperStepPlan,
+  getKeeperSurfaceAcoustics,
+  planKeeperFootstep,
+} from './keeperAcoustics';
 
 export type PickupSoundCategory =
   | 'key'
@@ -318,6 +324,101 @@ export class HorrorSoundEngine {
       tail = lp;
     }
     return tail;
+  }
+
+  /**
+   * True 3D HRTF directional output node with floor/wall occlusion lowpass
+   * and optional hallway slapback echo. Falls back cleanly to stereo panner
+   * when PannerNode is unavailable (e.g. unit test mocks).
+   */
+  private createSpatial3DOut(
+    spatial: SpatialAudioParams,
+    echoSend = 0,
+    echoDelaySec = 0.14
+  ): AudioNode {
+    if (!this.ctx || !this.sfxGain) {
+      throw new Error('AudioContext not ready');
+    }
+
+    let tail: AudioNode = this.sfxGain;
+    const hasCoords =
+      typeof spatial.localX === 'number' &&
+      typeof spatial.localY === 'number' &&
+      typeof spatial.localZ === 'number';
+
+    if (hasCoords && typeof this.ctx.createPanner === 'function') {
+      try {
+        const panner = this.ctx.createPanner();
+        panner.panningModel = 'HRTF';
+        // Keep distanceModel rolloff flat so spatial.gain owns exact wall/floor attenuation
+        panner.distanceModel = 'linear';
+        panner.refDistance = 1;
+        panner.maxDistance = 1000;
+        panner.rolloffFactor = 0;
+
+        const lx = spatial.localX!;
+        const ly = spatial.localY!;
+        const lz = spatial.localZ!;
+        const mag = Math.hypot(lx, ly, lz);
+        const nx = mag > 0.05 ? (lx / mag) * 1.5 : 0;
+        const ny = mag > 0.05 ? (ly / mag) * 1.5 : 0;
+        const nz = mag > 0.05 ? (lz / mag) * 1.5 : -1.5;
+
+        if ('positionX' in panner && panner.positionX && typeof panner.positionX.setValueAtTime === 'function') {
+          const now = this.ctx.currentTime;
+          panner.positionX.setValueAtTime(nx, now);
+          panner.positionY.setValueAtTime(ny, now);
+          panner.positionZ.setValueAtTime(nz, now);
+        } else if (typeof panner.setPosition === 'function') {
+          panner.setPosition(nx, ny, nz);
+        }
+        panner.connect(tail);
+        tail = panner;
+      } catch {
+        tail = this.createSpatialOut(spatial.pan);
+      }
+    } else if (typeof this.ctx.createStereoPanner === 'function') {
+      const panner = this.ctx.createStereoPanner();
+      panner.pan.value = Math.max(-1, Math.min(1, spatial.pan));
+      panner.connect(tail);
+      tail = panner;
+    }
+
+    const dryBus = this.ctx.createGain();
+    dryBus.gain.value = 1;
+    let entry: AudioNode = dryBus;
+
+    if (spatial.lowpassHz && spatial.lowpassHz < 4500) {
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = Math.max(220, spatial.lowpassHz);
+      lp.Q.value = 0.7;
+      lp.connect(tail);
+      dryBus.connect(lp);
+      tail = lp;
+    } else {
+      dryBus.connect(tail);
+    }
+
+    if (echoSend > 0.02 && typeof this.ctx.createDelay === 'function') {
+      try {
+        const delay = this.ctx.createDelay(0.5);
+        delay.delayTime.value = Math.max(0.06, Math.min(0.32, echoDelaySec));
+        const echoLp = this.ctx.createBiquadFilter();
+        echoLp.type = 'lowpass';
+        echoLp.frequency.value = spatial.sameFloor ? 1050 : 540;
+        const echoGain = this.ctx.createGain();
+        echoGain.gain.value = Math.min(0.45, echoSend * (spatial.occluded ? 0.65 : 1));
+        entry.connect(delay);
+        delay.connect(echoLp);
+        echoLp.connect(echoGain);
+        echoGain.connect(tail);
+      } catch {
+        // Ignore optional reflection tap failure
+      }
+    }
+
+    return entry;
   }
 
   public updateMenuAtmosphere(dt: number): void {
@@ -1170,16 +1271,27 @@ export class HorrorSoundEngine {
     }
   }
 
+  /**
+   * Realistic 3D spatialized heavy Keeper footstep with per-surface boot acoustics,
+   * left/right limp weight asymmetry, metallic keyring clink, hallway slapback echo,
+   * and synchronized creaking floorboards.
+   */
   public playKeeperFootstep(
     distanceOrSpatial: number | SpatialAudioParams,
-    isChasing = false
-  ): void {
-    if (!this.ctx || !this.sfxGain) return;
+    isChasing = false,
+    options?: {
+      surface?: FloorSurface;
+      floor?: FloorId;
+      stepIndex?: number;
+      plan?: KeeperStepPlan;
+    }
+  ): KeeperStepPlan | null {
+    if (!this.ctx || !this.sfxGain) return null;
     const spatial: SpatialAudioParams =
       typeof distanceOrSpatial === 'number'
         ? {
             pan: 0,
-            gain: Math.pow(Math.max(0, 1 - distanceOrSpatial / 34), 1.35),
+            gain: Math.pow(Math.max(0, 1 - distanceOrSpatial / 34), 1.32),
             distance: distanceOrSpatial,
             sameFloor: true,
             verticalDelta: 0,
@@ -1187,82 +1299,204 @@ export class HorrorSoundEngine {
           }
         : distanceOrSpatial;
 
-    const vol = Math.min(0.62, spatial.gain * (isChasing ? 0.65 : 0.52));
-    if (vol < 0.01) return;
-    const now = this.ctx.currentTime;
-    const out = this.createSpatialOut(spatial.pan, spatial.lowpassHz);
+    const surface = options?.surface ?? 'wood';
+    const floor = options?.floor ?? 'ground';
+    const profile = getKeeperSurfaceAcoustics(surface);
+    const plan =
+      options?.plan ??
+      planKeeperFootstep({
+        isChasing,
+        stepIndex: options?.stepIndex ?? Math.floor(Math.random() * 2),
+        surface,
+        floor,
+        distance: spatial.distance,
+        sameFloor: spatial.sameFloor,
+        rngValue: Math.random(),
+      });
 
-    // 1. Heavy iron-shod boot thud (if overhead, hollow wooden ceiling thud resonance)
+    const vol = Math.min(0.72, spatial.gain * (isChasing ? 0.62 : 0.5) * plan.gainMultiplier);
+    if (vol < 0.01) return plan;
+
+    const now = this.ctx.currentTime;
+    const out = this.createSpatial3DOut(
+      spatial,
+      profile.echoSend * (spatial.sameFloor ? 1 : 0.55),
+      profile.echoDelaySec
+    );
+
     const isOverhead = !spatial.sameFloor && spatial.verticalDelta > 2.2;
+    const isBelow = !spatial.sameFloor && spatial.verticalDelta < -2.2;
+
+    // 1. Heavy iron-shod boot thud (overhead footsteps boom hollowly through timber joists)
+    const thudFreq = (isOverhead ? 112 : isBelow ? 66 : profile.thudBaseHz) * plan.pitchMultiplier;
+    const thudDur = isOverhead ? 0.29 : profile.thudDecay;
     const osc = this.ctx.createOscillator();
     osc.type = 'sine';
-    osc.frequency.setValueAtTime((isOverhead ? 105 : 82) + Math.random() * 14, now);
-    osc.frequency.exponentialRampToValueAtTime(24, now + (isOverhead ? 0.24 : 0.19));
+    osc.frequency.setValueAtTime(thudFreq + (Math.random() - 0.5) * 10, now);
+    osc.frequency.exponentialRampToValueAtTime(22, now + thudDur);
     const gain = this.ctx.createGain();
-    gain.gain.setValueAtTime(vol, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + (isOverhead ? 0.26 : 0.21));
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(vol, now + 0.008);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + thudDur + 0.02);
     osc.connect(gain);
     gain.connect(out);
     osc.start(now);
-    osc.stop(now + 0.27);
+    osc.stop(now + thudDur + 0.03);
 
-    // 2. Crisp wooden boot heel scrape/impact crunch
-    if (this.noiseBuffer && spatial.gain > 0.04) {
+    // Secondary woody sub-body thump for weighty presence on stairs/corridors
+    const subOsc = this.ctx.createOscillator();
+    subOsc.type = 'triangle';
+    subOsc.frequency.setValueAtTime(thudFreq * 0.65, now);
+    subOsc.frequency.exponentialRampToValueAtTime(28, now + 0.14);
+    const subGain = this.ctx.createGain();
+    subGain.gain.setValueAtTime(vol * 0.42, now);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    subOsc.connect(subGain);
+    subGain.connect(out);
+    subOsc.start(now);
+    subOsc.stop(now + 0.18);
+
+    // 2. Crisp surface heel slap / sole scrape crunch
+    if (this.noiseBuffer && spatial.gain > 0.035) {
       const crunch = this.ctx.createBufferSource();
       crunch.buffer = this.noiseBuffer;
       const cf = this.ctx.createBiquadFilter();
       cf.type = 'bandpass';
-      cf.frequency.value = isOverhead ? 210 : 420;
-      cf.Q.value = 1.8;
+      cf.frequency.value = isOverhead
+        ? 230
+        : isBelow
+        ? 175
+        : profile.heelFilterHz * (0.9 + Math.random() * 0.2);
+      cf.Q.value = isOverhead ? 1.6 : profile.heelQ;
       const cg = this.ctx.createGain();
-      cg.gain.setValueAtTime(vol * 0.42, now);
-      cg.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+      cg.gain.setValueAtTime(vol * profile.heelMix * (isOverhead ? 0.72 : 1.0), now);
+      cg.gain.exponentialRampToValueAtTime(0.001, now + (plan.isHeavyFoot ? 0.14 : 0.1));
       crunch.connect(cf);
       cf.connect(cg);
       cg.connect(out);
-      crunch.start(now, Math.random() * 1.1, 0.12);
+      crunch.start(now, Math.random() * 1.1, 0.16);
     }
 
-    // 3. Metallic iron keyring & chain clink synced to Keeper's stride
+    // 3. Synchronized antique wooden floorboard creak & nail pop under Keeper's weight
+    if (plan.shouldCreak && spatial.gain > 0.03) {
+      const creakVol = Math.min(0.46, spatial.gain * profile.creakGain * (isOverhead ? 1.2 : 1.0));
+      this.triggerWoodCreakAt(
+        out,
+        now + plan.creakDelaySec,
+        creakVol,
+        plan.creakDurationSec,
+        plan.creakStartHz,
+        plan.creakEndHz,
+        spatial.gain > 0.18 && plan.isHeavyFoot
+      );
+    }
+
+    // 4. Metallic iron keyring & lantern-chain clink synced to Keeper's stride
     if (spatial.sameFloor && spatial.gain > 0.04) {
       const keyOsc = this.ctx.createOscillator();
       keyOsc.type = 'triangle';
-      keyOsc.frequency.setValueAtTime(2150 + Math.random() * 520, now + 0.03);
-      keyOsc.frequency.exponentialRampToValueAtTime(1620, now + 0.095);
+      keyOsc.frequency.setValueAtTime(2150 + Math.random() * 560, now + 0.03);
+      keyOsc.frequency.exponentialRampToValueAtTime(1580, now + 0.1);
       const kGain = this.ctx.createGain();
-      kGain.gain.setValueAtTime(spatial.gain * (isChasing ? 0.11 : 0.085), now + 0.03);
-      kGain.gain.exponentialRampToValueAtTime(0.001, now + 0.105);
+      kGain.gain.setValueAtTime(spatial.gain * (isChasing ? 0.12 : 0.085), now + 0.03);
+      kGain.gain.exponentialRampToValueAtTime(0.001, now + 0.115);
       keyOsc.connect(kGain);
       kGain.connect(out);
       keyOsc.start(now + 0.03);
-      keyOsc.stop(now + 0.11);
+      keyOsc.stop(now + 0.125);
+    }
+
+    return plan;
+  }
+
+  /**
+   * Synthesizes a realistic stick-slip antique oak floorboard groan:
+   * two detuned resonant grain oscillators + slow pitch-bend wobble + optional nail tick.
+   */
+  private triggerWoodCreakAt(
+    destination: AudioNode,
+    startTime: number,
+    volume: number,
+    durationSec: number,
+    startHz: number,
+    endHz: number,
+    includeNailTick: boolean
+  ): void {
+    if (!this.ctx) return;
+    const dur = Math.max(0.16, durationSec);
+    const midTime = startTime + dur * 0.44;
+    const endTime = startTime + dur;
+
+    // Two slightly detuned friction oscillators simulate rough timber fibres slipping across nails
+    const detunes = [1.0, 1.032];
+    for (const ratio of detunes) {
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(startHz * ratio, startTime);
+      osc.frequency.linearRampToValueAtTime(((startHz + endHz) * 0.52) * ratio, midTime);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(45, endHz * ratio), endTime);
+
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(Math.max(220, startHz * 2.15), startTime);
+      bp.frequency.linearRampToValueAtTime(Math.max(220, endHz * 2.45), endTime);
+      bp.Q.value = ratio === 1.0 ? 5.6 : 4.2;
+
+      // Subtle stick-slip flutter modulation
+      const lfo = this.ctx.createOscillator();
+      lfo.type = 'triangle';
+      lfo.frequency.value = 14 + Math.random() * 11;
+      const lfoDepth = this.ctx.createGain();
+      lfoDepth.gain.value = 18;
+      lfo.connect(lfoDepth);
+      lfoDepth.connect(osc.frequency);
+
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.0005, startTime);
+      g.gain.linearRampToValueAtTime(volume * (ratio === 1.0 ? 0.65 : 0.42), startTime + dur * 0.14);
+      g.gain.linearRampToValueAtTime(volume * (ratio === 1.0 ? 0.44 : 0.3), midTime);
+      g.gain.exponentialRampToValueAtTime(0.0008, endTime);
+
+      osc.connect(bp);
+      bp.connect(g);
+      g.connect(destination);
+
+      lfo.start(startTime);
+      lfo.stop(endTime + 0.02);
+      osc.start(startTime);
+      osc.stop(endTime + 0.02);
+    }
+
+    // Crisp dry wood splinter / iron nail pop right as board settles under heavy load
+    if (includeNailTick && this.noiseBuffer) {
+      const tick = this.ctx.createBufferSource();
+      tick.buffer = this.noiseBuffer;
+      const tf = this.ctx.createBiquadFilter();
+      tf.type = 'bandpass';
+      tf.frequency.value = 1650 + Math.random() * 550;
+      tf.Q.value = 4.2;
+      const tg = this.ctx.createGain();
+      const tickAt = startTime + dur * 0.24;
+      tg.gain.setValueAtTime(Math.min(0.24, volume * 0.62), tickAt);
+      tg.gain.exponentialRampToValueAtTime(0.001, tickAt + 0.032);
+      tick.connect(tf);
+      tf.connect(tg);
+      tg.connect(destination);
+      tick.start(tickAt, Math.random() * 0.8, 0.04);
     }
   }
 
-  public playFloorCreak(volume = 0.18, pan = 0): void {
+  public playFloorCreak(volume = 0.18, pan = 0, spatial?: SpatialAudioParams): void {
     if (!this.ctx || !this.sfxGain) return;
     const now = this.ctx.currentTime;
-    const out = this.createSpatialOut(pan);
-    const osc = this.ctx.createOscillator();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(160 + Math.random() * 40, now);
-    osc.frequency.linearRampToValueAtTime(115, now + 0.28);
-
-    const filter = this.ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.value = 340;
-    filter.Q.value = 4.5;
-
-    const gain = this.ctx.createGain();
-    gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(volume, now + 0.05);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
-
-    osc.connect(filter);
-    filter.connect(gain);
-    gain.connect(out);
-    osc.start(now);
-    osc.stop(now + 0.32);
+    const out = spatial
+      ? this.createSpatial3DOut(spatial, 0.28, 0.15)
+      : this.createSpatialOut(pan, 2600);
+    const ascending = Math.random() > 0.45;
+    const startHz = ascending ? 108 + Math.random() * 44 : 185 + Math.random() * 68;
+    const endHz = ascending ? startHz + 58 + Math.random() * 40 : Math.max(70, startHz - 74 - Math.random() * 34);
+    const dur = 0.34 + Math.random() * 0.32;
+    this.triggerWoodCreakAt(out, now, volume, dur, startHz, endHz, Math.random() > 0.45);
   }
 
   public playDoor(opening: boolean, locked = false): void {
@@ -1573,6 +1807,97 @@ export class HorrorSoundEngine {
     rg.connect(this.sfxGain);
     ring.start(now + 0.14);
     ring.stop(now + 1.9);
+  }
+
+  /**
+   * Sudden dark-hallway jumpscare audio burst: dissonant bowed metal screech,
+   * chest-punch sub-bass drop, filtered static crack, and eerie tinnitus tail.
+   */
+  public playHallwayJumpscare(
+    variant: 'lunge' | 'corridor_rush' | 'shadow_glance' = 'lunge',
+    pan = 0
+  ): void {
+    if (!this.ctx || !this.sfxGain || !this.initialized) return;
+    const now = this.ctx.currentTime;
+    const out = this.createSpatialOut(Math.max(-0.85, Math.min(0.85, pan)), 4800);
+
+    // 1. Dissonant shrieking violin/brass cluster (tight minor-2nd & tritone clash)
+    const freqs =
+      variant === 'corridor_rush'
+        ? [196, 208, 415, 784, 830]
+        : variant === 'shadow_glance'
+        ? [155, 165, 311, 622, 1174]
+        : [174, 185, 349, 698, 1318];
+
+    freqs.forEach((f, idx) => {
+      if (!this.ctx) return;
+      const osc = this.ctx.createOscillator();
+      osc.type = idx < 2 ? 'sawtooth' : 'triangle';
+      const delay = variant === 'corridor_rush' ? 0.08 : 0;
+      osc.frequency.setValueAtTime(f * (idx >= 3 ? 0.88 : 1.0), now + delay);
+      osc.frequency.exponentialRampToValueAtTime(f * (idx >= 3 ? 1.18 : 0.72), now + delay + 0.65);
+
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(Math.min(2800, f * 1.45), now + delay);
+      bp.Q.value = idx >= 3 ? 3.2 : 1.8;
+
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.001, now + delay);
+      g.gain.linearRampToValueAtTime(idx < 2 ? 0.2 : 0.16, now + delay + 0.022);
+      g.gain.exponentialRampToValueAtTime(0.001, now + delay + 0.86);
+
+      osc.connect(bp);
+      bp.connect(g);
+      g.connect(out);
+      osc.start(now + delay);
+      osc.stop(now + delay + 0.9);
+    });
+
+    // 2. Sudden chest-thump sub-bass impact drop
+    const sub = this.ctx.createOscillator();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(128, now);
+    sub.frequency.exponentialRampToValueAtTime(24, now + 0.44);
+    const sg = this.ctx.createGain();
+    sg.gain.setValueAtTime(0.5, now);
+    sg.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
+    sub.connect(sg);
+    sg.connect(this.sfxGain);
+    sub.start(now);
+    sub.stop(now + 0.5);
+
+    // 3. Sharp static/airburst crack (makes the scare feel raw and immediate)
+    if (this.noiseBuffer) {
+      const burst = this.ctx.createBufferSource();
+      burst.buffer = this.noiseBuffer;
+      const nf = this.ctx.createBiquadFilter();
+      nf.type = 'bandpass';
+      nf.frequency.setValueAtTime(1450, now);
+      nf.frequency.exponentialRampToValueAtTime(520, now + 0.36);
+      nf.Q.value = 1.1;
+      const ng = this.ctx.createGain();
+      ng.gain.setValueAtTime(0.001, now);
+      ng.gain.linearRampToValueAtTime(0.32, now + 0.015);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+      burst.connect(nf);
+      nf.connect(ng);
+      ng.connect(out);
+      burst.start(now, Math.random() * 0.4, 0.42);
+    }
+
+    // 4. Brief post-scare ear ring fading cleanly
+    const ring = this.ctx.createOscillator();
+    ring.type = 'sine';
+    ring.frequency.value = 3150;
+    const rg = this.ctx.createGain();
+    rg.gain.setValueAtTime(0.0005, now + 0.08);
+    rg.gain.linearRampToValueAtTime(0.024, now + 0.16);
+    rg.gain.exponentialRampToValueAtTime(0.0004, now + 1.35);
+    ring.connect(rg);
+    rg.connect(this.sfxGain);
+    ring.start(now + 0.08);
+    ring.stop(now + 1.4);
   }
 
   public playKeeperSpotted(): void {

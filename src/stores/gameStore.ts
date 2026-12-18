@@ -85,6 +85,7 @@ export interface GameUIStore {
   activeStationPanel: 'electrical_power' | 'generator' | 'security_system' | null;
   nightTransitionText: string | null;
   damageFlash: number;
+  jumpscareIntensity: number;
   toast: ActiveToast | null;
   outcome: RunOutcome | null;
   webglError: string | null;
@@ -179,6 +180,7 @@ export const useGameStore = create<GameUIStore>((set, get) => ({
   activeStationPanel: null,
   nightTransitionText: null,
   damageFlash: 0,
+  jumpscareIntensity: 0,
   toast: null,
   outcome: null,
   webglError: null,

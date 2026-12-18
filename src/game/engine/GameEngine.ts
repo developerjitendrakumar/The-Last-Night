@@ -11,6 +11,7 @@ import { HorrorSoundEngine } from '../audio/soundEngine';
 import {
   DIFFICULTY_CONFIGS,
   ENDING_METADATA,
+  FLOOR_Y,
   ITEM_BY_ID,
   NOISE_LEVELS,
   PLAYER_CONFIG,
@@ -30,7 +31,7 @@ import type {
   Vec3,
 } from '../core/types';
 import { NavGraph } from '../navigation/navGraph';
-import { hasLineOfSight, resolveHorizontalCollision, sampleWalkableFloorY } from '../physics/collision';
+import { castObstacleRay, hasLineOfSight, resolveHorizontalCollision, sampleWalkableFloorY } from '../physics/collision';
 import {
   computeCampaignAct,
   countSolvedPuzzles,
@@ -101,6 +102,16 @@ import {
   evaluateIntroStoryKeyframe,
   getIntroWelcomeSpeech,
 } from './storyCutscenes';
+import {
+  type HallwayJumpscareFrame,
+  type HallwayJumpscareState,
+  type HallwayJumpscareVariant,
+  createActiveHallwayJumpscare,
+  createInitialHallwayJumpscareState,
+  evaluateHallwayJumpscareFrame,
+  stepHallwayJumpscare,
+} from '../mechanics/hallwayJumpscare';
+import { evaluateScreenEffectsFrame } from './screenEffects';
 
 // Pre-allocated scratch objects for zero-GC render loop
 const _forward = new THREE.Vector3();
@@ -113,10 +124,16 @@ const HorrorPostShader = {
   uniforms: {
     tDiffuse: { value: null as THREE.Texture | null },
     uTime: { value: 0 },
-    uVignette: { value: 0.42 },
+    uVignette: { value: 0.72 },
+    uDarknessInner: { value: 0.32 },
     uFear: { value: 0 },
     uDamage: { value: 0 },
-    uGrain: { value: 0.045 },
+    uBloodLevel: { value: 0 },
+    uCandleSway: { value: new THREE.Vector2(0, 0) },
+    uCandlePulse: { value: 0.8 },
+    uCandleShadowAlpha: { value: 0.45 },
+    uCandleWarmth: { value: 0.35 },
+    uGrain: { value: 0.05 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -129,8 +146,14 @@ const HorrorPostShader = {
     uniform sampler2D tDiffuse;
     uniform float uTime;
     uniform float uVignette;
+    uniform float uDarknessInner;
     uniform float uFear;
     uniform float uDamage;
+    uniform float uBloodLevel;
+    uniform vec2 uCandleSway;
+    uniform float uCandlePulse;
+    uniform float uCandleShadowAlpha;
+    uniform float uCandleWarmth;
     uniform float uGrain;
     varying vec2 vUv;
 
@@ -140,12 +163,23 @@ const HorrorPostShader = {
       return fract((p3.x + p3.y) * p3.z);
     }
 
+    float vnoise(vec2 p) {
+      vec2 i = floor(p);
+      vec2 f = fract(p);
+      vec2 u = f * f * (3.0 - 2.0 * f);
+      return mix(
+        mix(hash12(i), hash12(i + vec2(1.0, 0.0)), u.x),
+        mix(hash12(i + vec2(0.0, 1.0)), hash12(i + vec2(1.0, 1.0)), u.x),
+        u.y
+      );
+    }
+
     void main() {
       vec2 centered = vUv - 0.5;
       float dist = length(centered);
 
-      // Peripheral optical aberration only near edges when The Keeper stalks nearby
-      float caStrength = uFear * 0.0026 * smoothstep(0.24, 0.72, dist);
+      // Peripheral optical aberration during fear, trauma, or critical low health
+      float caStrength = (uFear * 0.0028 + uBloodLevel * 0.0014) * smoothstep(0.22, 0.72, dist);
       vec2 caOffset = centered * caStrength;
 
       float r = texture2D(tDiffuse, vUv + caOffset).r;
@@ -153,17 +187,50 @@ const HorrorPostShader = {
       float b = texture2D(tDiffuse, vUv - caOffset).b;
       vec3 col = vec3(r, baseSample.g, b);
 
-      // Subtle dread desaturation + warm danger pulse
+      // Dread desaturation when stalked or near death
       float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
-      col = mix(col, vec3(luma), uFear * 0.14);
+      col = mix(col, vec3(luma), clamp(uFear * 0.16 + uBloodLevel * 0.14, 0.0, 0.34));
 
-      // Smooth cinematic edge vignette
-      float vig = smoothstep(0.88, 0.24, dist);
-      col *= mix(1.0 - uVignette, 1.0, vig);
+      // Heavy radial darkness (deep oppressive framing with crisp center sightline)
+      vec2 vigCoord = centered * vec2(1.08, 1.2);
+      float vigRaw = smoothstep(0.84, max(0.08, uDarknessInner), length(vigCoord));
+      float vigHeavy = pow(max(vigRaw, 0.0), 0.76);
+      col *= mix(1.0 - uVignette, 1.0, vigHeavy);
 
-      // Peripheral crimson pulse during attack/trauma
-      float edge = smoothstep(0.3, 0.82, dist);
-      col = mix(col, vec3(0.22, 0.006, 0.006), edge * uDamage * 0.58);
+      // Flickering candle shadows swaying across outer walls & corners
+      vec2 cp = centered - uCandleSway * 0.085;
+      float ang = atan(cp.y, cp.x);
+      float wave =
+        sin(ang * 3.0 + uTime * 1.45 + uCandleSway.x * 2.2) * 0.48 +
+        sin(ang * 5.0 - uTime * 2.35 + uCandleSway.y * 1.6) * 0.34 +
+        cos(ang * 8.0 + uTime * 3.7) * 0.18;
+      float rimMask = smoothstep(0.2, 0.74, dist);
+      float shadowLobe = smoothstep(-0.28, 0.7, wave) * rimMask * uCandleShadowAlpha;
+      col *= (1.0 - clamp(shadowLobe * 0.62, 0.0, 0.68));
+
+      // Subtle warm amber bounce from guttering tallow flames along the shadowed inner rim
+      float flameBand = smoothstep(0.18, 0.48, dist) * (1.0 - smoothstep(0.56, 0.88, dist));
+      float flameLit = 1.0 - smoothstep(-0.18, 0.62, wave);
+      col += vec3(0.16, 0.08, 0.022) * flameBand * flameLit * uCandleWarmth * uCandlePulse;
+
+      // Low-health procedural blood splatter stains & gravity drips anchored to edges
+      if (uBloodLevel > 0.01) {
+        float beat = 0.82 + 0.18 * pow(max(0.0, sin(uTime * 4.4)), 4.0);
+        float edgeMask = smoothstep(0.28, 0.72, length(centered * vec2(1.02, 1.14)));
+        float dripStretch = vnoise(vec2(vUv.x * 16.0, vUv.y * 3.4));
+        float spLarge = vnoise(vUv * 8.5 + vec2(3.1, 1.7));
+        float spFine = vnoise(vUv * 26.0 + vec2(7.3, 4.9));
+        float topDrip = smoothstep(0.62, 0.98, vUv.y) * smoothstep(0.54, 0.8, dripStretch);
+        float splatter = smoothstep(0.56, 0.82, spLarge * 0.68 + spFine * 0.32) * edgeMask;
+        float stain = clamp((splatter * 0.9 + topDrip * 0.65) * uBloodLevel * beat, 0.0, 1.0);
+        vec3 bloodCol = mix(vec3(0.16, 0.005, 0.007), vec3(0.42, 0.014, 0.018), spFine);
+        col = mix(col, bloodCol, stain * 0.76);
+        col = mix(col, vec3(0.28, 0.008, 0.01), edgeMask * uBloodLevel * beat * 0.42);
+      }
+
+      // Instant peripheral crimson flash during hits, death, or jumpscares
+      float hitEdge = smoothstep(0.28, 0.82, dist);
+      col = mix(col, vec3(0.26, 0.007, 0.008), hitEdge * uDamage * 0.62);
 
       // Multiplicative cinema film grain (preserves deep blacks without lifting shadows)
       float g = (hash12(vUv * vec2(1280.0, 720.0) + fract(uTime * 17.3) * 100.0) - 0.5) * uGrain;
@@ -188,8 +255,17 @@ export class GameEngine {
   private navGraph!: NavGraph;
   private keeperAI!: KeeperAI;
   private keeperModel!: KeeperModel;
+  private apparitionModel!: KeeperModel;
   private viewmodel!: PlayerViewmodel;
   private sound!: HorrorSoundEngine;
+
+  // Dark-hallway random jumpscare state
+  private hallwayJumpscareState: HallwayJumpscareState = createInitialHallwayJumpscareState('normal', 'guest_bedroom');
+  private jumpscareFlashIntensity = 0;
+  private jumpscareFlashlightMult = 1;
+  private jumpscareFovBoost = 0;
+  private jumpscareRollOffset = 0;
+  private lastJumpscareHudValue = 0;
 
   // Performance pools & schedulers
   private readonly sconceSelector = new SconceLightSelector<MansionBlueprint['sconcePositions'][number]>(4);
@@ -247,6 +323,7 @@ export class GameEngine {
   private headBobPhase = 0;
   private footstepDistAccum = 0;
   private keeperStepAccum = 0;
+  private keeperStepIndex = 0;
   private cameraTrauma = 0;
 
   // Flashlight & hiding state
@@ -450,6 +527,11 @@ export class GameEngine {
     );
     this.scene.add(this.keeperModel.group);
 
+    this.apparitionModel = new KeeperModel(this.textures);
+    this.apparitionModel.group.visible = false;
+    this.apparitionModel.lanternLight.intensity = 0;
+    this.scene.add(this.apparitionModel.group);
+
     if (!this.isSoftwareGl) {
       this.renderer.compile(this.scene, this.camera);
     }
@@ -540,10 +622,16 @@ export class GameEngine {
 
     if (screen !== 'playing') {
       this.postFearCurrent = 0;
-      u.uVignette.value = 0.36;
+      u.uVignette.value = 0.56;
+      u.uDarknessInner.value = 0.34;
       u.uFear.value = 0;
       u.uDamage.value = 0;
-      u.uGrain.value = 0.038;
+      u.uBloodLevel.value = 0;
+      u.uCandleSway.value.set(Math.sin(this.elapsedClock * 0.9) * 0.35, 0);
+      u.uCandlePulse.value = 0.78 + Math.sin(this.elapsedClock * 5.2) * 0.14;
+      u.uCandleShadowAlpha.value = 0.36;
+      u.uCandleWarmth.value = 0.3;
+      u.uGrain.value = 0.04;
       return;
     }
 
@@ -561,13 +649,36 @@ export class GameEngine {
     }
     this.postFearCurrent += (targetFear - this.postFearCurrent) * (1 - Math.exp(-5 * dt));
 
-    u.uFear.value = this.postFearCurrent;
-    u.uVignette.value = 0.38 + (this.hidingSpotId ? 0.24 : 0) + this.postFearCurrent * 0.26;
-    u.uDamage.value = Math.min(
-      1,
-      Math.max(this.cameraTrauma * 0.45, this.deathTimer > 0 ? 0.72 : 0)
-    );
-    u.uGrain.value = 0.042 + this.postFearCurrent * 0.032;
+    const room = this.blueprint ? findRoomAt(this.playerPos, this.blueprint.rooms) : null;
+    const deathProgress =
+      this.deathTimer > 0
+        ? Math.max(0, Math.min(1, 1 - this.deathTimer / Math.max(0.1, this.deathDuration)))
+        : 0;
+    const fx = evaluateScreenEffectsFrame({
+      elapsedTime: this.elapsedClock,
+      floor: room?.floor ?? 'ground',
+      powerRestored: this.puzzles.electrical_power,
+      hasLitFlashlight: this.hasFlashlight && this.flashlightOn && this.flashlightBattery > 0,
+      isHiding: Boolean(this.hidingSpotId),
+      fear: this.postFearCurrent,
+      attemptsRemaining: this.attemptsRemaining,
+      maxAttempts: this.maxAttempts,
+      damageFlash: useGameStore.getState().damageFlash,
+      deathProgress,
+      jumpscareIntensity: this.jumpscareFlashIntensity,
+      cameraTrauma: this.cameraTrauma,
+    });
+
+    u.uFear.value = fx.fear;
+    u.uVignette.value = fx.vignetteStrength;
+    u.uDarknessInner.value = fx.darknessInnerRadius;
+    u.uDamage.value = fx.damageFlash;
+    u.uBloodLevel.value = fx.bloodIntensity;
+    u.uCandleSway.value.set(fx.candle.swayX, fx.candle.swayY);
+    u.uCandlePulse.value = fx.candle.pulse;
+    u.uCandleShadowAlpha.value = fx.candle.shadowAlpha;
+    u.uCandleWarmth.value = fx.candle.warmth;
+    u.uGrain.value = fx.grain;
   }
 
   private renderFrame(): void {
@@ -630,6 +741,7 @@ export class GameEngine {
     this.currentPrompt = null;
 
     this.resetWorldEntitiesFromState();
+    this.resetHallwayJumpscare(difficulty, 'guest_bedroom');
     this.keeperAI.setDifficulty(difficulty);
     this.keeperAI.resetToPatrol(this.blueprint.keeperSpawn);
 
@@ -685,7 +797,8 @@ export class GameEngine {
     this.camera.fov = this.baseFov;
     this.camera.updateProjectionMatrix();
 
-    store.syncHud({ damageFlash: 0, nightTransitionText: null });
+    this.resetHallwayJumpscare(this.difficulty, 'guest_bedroom');
+    store.syncHud({ damageFlash: 0, nightTransitionText: null, jumpscareIntensity: 0 });
     store.syncCutscene({
       cutsceneKind: null,
       cutsceneSubtitle: '',
@@ -1058,6 +1171,115 @@ export class GameEngine {
     this.pushHudState(true);
   }
 
+  /**
+   * Direct hallway jumpscare preview hook triggered via ?autostart=1&jumpscare=<variant>.
+   * Positions player inside the dark Main Basement corridor and freezes the apparition at peak lunge.
+   */
+  public positionHallwayJumpscareShowcase(mode: string): void {
+    const validMode: HallwayJumpscareVariant =
+      mode === 'corridor_rush' || mode === 'shadow_glance' ? mode : 'lunge';
+    this.puzzles.electrical_power = false;
+    this.hasFlashlight = true;
+    this.flashlightOn = true;
+    this.flashlightBattery = 88;
+    this.hidingSpotId = null;
+    this.deathTimer = 0;
+    this.activeStoryCutscene = null;
+    this.activeEndingCinematic = null;
+    this.showcasePose = null;
+    this.staticShowcase = true;
+
+    this.playerPos = { x: 0, y: FLOOR_Y.basement, z: 4.6 };
+    this.playerYaw = 0; // looking north down the dark concrete basement corridor (-Z)
+    this.playerPitch = -0.04;
+    this.eyeHeightCurrent = PLAYER_CONFIG.eyeOffsetStanding;
+
+    // Keep real Keeper far away so apparition showcase stays isolated
+    this.keeperAI.position = { x: 0, y: FLOOR_Y.upper, z: -12 };
+    this.keeperModel.group.position.set(0, FLOOR_Y.upper, -12);
+
+    const scare = createActiveHallwayJumpscare('main_basement', validMode, this.difficulty, 0.72);
+    scare.elapsed = validMode === 'corridor_rush' ? 0.56 : validMode === 'shadow_glance' ? 0.24 : 0.26;
+    this.hallwayJumpscareState = {
+      ...createInitialHallwayJumpscareState(this.difficulty, 'main_basement'),
+      active: scare,
+      lastVariant: validMode,
+      totalTriggered: 1,
+    };
+
+    const jf = evaluateHallwayJumpscareFrame(scare);
+    jf.visible = true;
+    jf.lanternColorHex = 0xff2214;
+    jf.lanternIntensity = 6.8;
+    this.jumpscareFlashIntensity = Math.max(0.76, jf.flashIntensity);
+    this.jumpscareFlashlightMult = 0.24;
+    this.jumpscareFovBoost = jf.fovBoost;
+    this.jumpscareRollOffset = jf.cameraRoll * 0.5;
+    this.applyApparitionPose(jf, 0.04, true);
+
+    useGameStore.getState().syncHud({ jumpscareIntensity: this.jumpscareFlashIntensity });
+    this.lastJumpscareHudValue = this.jumpscareFlashIntensity;
+    this.applyZoneAtmosphere('basement', 2.0);
+    this.updateCameraTransform(0.016);
+    this.updatePooledLights(this.playerPos, 0.016);
+    this.updateFlashlight(0.016);
+    this.updatePostFXUniforms('playing', 0.016);
+    this.renderFrame();
+    this.pushHudState(true);
+  }
+
+  /**
+   * Direct atmospheric screen-effects preview hook via ?autostart=1&fx=candle|lowhealth|critical.
+   * Zero debug UI — positions player inside a dark corridor with matching remaining Nights.
+   */
+  public positionScreenEffectsShowcase(mode: string): void {
+    this.puzzles.electrical_power = false;
+    this.hasFlashlight = true;
+    this.flashlightOn = mode !== 'critical';
+    this.flashlightBattery = mode === 'critical' ? 18 : 74;
+    this.hidingSpotId = null;
+    this.deathTimer = 0;
+    this.activeStoryCutscene = null;
+    this.activeEndingCinematic = null;
+    this.showcasePose = null;
+    this.staticShowcase = true;
+
+    // Position in dark Main Entrance Hall or Basement depending on requested showcase
+    if (mode === 'candle') {
+      this.playerPos = { x: 0, y: 0, z: 10.2 };
+      this.playerYaw = 0;
+      this.playerPitch = -0.04;
+      this.attemptsRemaining = this.maxAttempts;
+      this.applyZoneAtmosphere('ground', 2.0);
+    } else if (mode === 'lowhealth') {
+      this.playerPos = { x: 0, y: FLOOR_Y.upper, z: 7.4 };
+      this.playerYaw = 0;
+      this.playerPitch = -0.03;
+      this.attemptsRemaining = Math.min(2, Math.max(1, this.maxAttempts - 2));
+      this.applyZoneAtmosphere('upper', 2.0);
+    } else {
+      // critical: final Night inside pitch-dark basement with maximum blood splatter & heavy darkness
+      this.playerPos = { x: 0, y: FLOOR_Y.basement, z: 5.4 };
+      this.playerYaw = 0;
+      this.playerPitch = -0.04;
+      this.attemptsRemaining = 1;
+      this.keeperAI.position = { x: 0, y: FLOOR_Y.basement, z: -2.5 };
+      this.keeperModel.group.position.set(0, FLOOR_Y.basement, -2.5);
+      this.keeperModel.group.rotation.y = 0;
+      this.keeperModel.setDetailLevel(true);
+      this.keeperModel.updateAnimation(0.04, 'PATROL', 0, 1.4, 'walk', 0.25);
+      this.applyZoneAtmosphere('basement', 2.0);
+    }
+
+    this.eyeHeightCurrent = PLAYER_CONFIG.eyeOffsetStanding;
+    this.updateCameraTransform(0.016);
+    this.updatePooledLights(this.playerPos, 0.016);
+    this.updateFlashlight(0.016);
+    this.updatePostFXUniforms('playing', 0.016);
+    this.renderFrame();
+    this.pushHudState(true);
+  }
+
   public continueSavedGame(): boolean {
     const saved = loadGame();
     if (!saved) return false;
@@ -1099,6 +1321,8 @@ export class GameEngine {
     this.staticShowcase = false;
 
     this.resetWorldEntitiesFromState();
+    const restoredRoom = findRoomAt(this.playerPos, this.blueprint.rooms);
+    this.resetHallwayJumpscare(this.difficulty, restoredRoom?.id ?? null);
     this.keeperAI.setDifficulty(this.difficulty);
     const safeKeeper = pickSafeKeeperRespawn(this.playerPos, this.blueprint.navNodes, this.blueprint.keeperSpawn);
     this.keeperAI.resetToPatrol(safeKeeper);
@@ -1153,6 +1377,7 @@ export class GameEngine {
     this.sound.stopKeeperVoice();
     this.activeEndingCinematic = null;
     this.activeStoryCutscene = null;
+    this.resetHallwayJumpscare(this.difficulty, null);
     this.keeperModel.group.visible = true;
     const store = useGameStore.getState();
     store.syncCutscene({
@@ -1162,7 +1387,7 @@ export class GameEngine {
       cutsceneFadeAlpha: 0,
       cutsceneAllowSkip: false,
     });
-    store.syncHud({ damageFlash: 0 });
+    store.syncHud({ damageFlash: 0, jumpscareIntensity: 0 });
     store.setInventoryOpen(false);
     store.setArchiveKeypadOpen(false);
     store.setActiveDocumentId(null);
@@ -1831,6 +2056,7 @@ export class GameEngine {
 
   private handlePlayerCaught(): void {
     if (this.deathTimer > 0) return;
+    this.resetHallwayJumpscare(this.difficulty, findRoomAt(this.playerPos, this.blueprint.rooms)?.id ?? null);
     this.deathDuration = 2.25;
     this.deathTimer = this.deathDuration;
     this.deathStartEyeHeight = this.eyeHeightCurrent;
@@ -2531,10 +2757,13 @@ export class GameEngine {
     if (!modalBlocking) {
       this.runElapsedSeconds += dt;
       this.updatePlayerMovement(dt);
+      this.updateHallwayJumpscare(dt, false);
       this.updateFlashlight(dt);
       this.updateDoors(dt);
       this.updateHidingSpots(dt);
       this.updateKeeper(dt);
+    } else {
+      this.updateHallwayJumpscare(dt, true);
     }
 
     this.updateCameraTransform(dt);
@@ -2710,11 +2939,14 @@ export class GameEngine {
     const isSprinting = moveSpeed > PLAYER_CONFIG.walkSpeed + 0.5;
     const isChasing = this.keeperAI.state === 'CHASE' || this.keeperAI.state === 'ATTACK';
 
-    // Smooth dynamic FOV surge during Sprint/Chase & tight focus while hiding
+    // Smooth dynamic FOV surge during Sprint/Chase & sharp kick during hallway jumpscares
     if (this.deathTimer <= 0) {
-      const targetFov = computeDynamicFov(this.baseFov, isSprinting, isChasing, Boolean(this.hidingSpotId), 0);
+      const targetFov =
+        computeDynamicFov(this.baseFov, isSprinting, isChasing, Boolean(this.hidingSpotId), 0) +
+        this.jumpscareFovBoost;
+      const fovLambda = this.jumpscareFovBoost > 0.5 ? 20 : 6.5;
       if (Math.abs(this.currentFov - targetFov) > 0.02) {
-        this.currentFov = THREE.MathUtils.damp(this.currentFov, targetFov, 6.5, dt);
+        this.currentFov = THREE.MathUtils.damp(this.currentFov, targetFov, fovLambda, dt);
         this.camera.fov = this.currentFov;
         this.camera.updateProjectionMatrix();
       }
@@ -2745,7 +2977,161 @@ export class GameEngine {
     );
     this.camera.rotation.y = this.playerYaw + shakeYaw;
     this.camera.rotation.x = this.playerPitch + shakePitch;
-    this.camera.rotation.z = this.cameraRollCurrent + shake * 0.055 * Math.sin(this.elapsedClock * 39);
+    this.camera.rotation.z =
+      this.cameraRollCurrent + shake * 0.055 * Math.sin(this.elapsedClock * 39) + this.jumpscareRollOffset;
+  }
+
+  private resetHallwayJumpscare(difficulty: Difficulty, roomId: string | null): void {
+    this.hallwayJumpscareState = createInitialHallwayJumpscareState(difficulty, roomId);
+    this.jumpscareFlashIntensity = 0;
+    this.jumpscareFlashlightMult = 1;
+    this.jumpscareFovBoost = 0;
+    this.jumpscareRollOffset = 0;
+    if (this.apparitionModel) {
+      this.apparitionModel.group.visible = false;
+      this.apparitionModel.lanternLight.intensity = 0;
+    }
+    if (this.lastJumpscareHudValue !== 0) {
+      this.lastJumpscareHudValue = 0;
+      useGameStore.getState().syncHud({ jumpscareIntensity: 0 });
+    }
+  }
+
+  private applyApparitionPose(
+    jf: HallwayJumpscareFrame,
+    dt: number,
+    warmPose = false
+  ): void {
+    if (!this.apparitionModel) return;
+    const fx = -Math.sin(this.playerYaw);
+    const fz = -Math.cos(this.playerYaw);
+    const rx = Math.cos(this.playerYaw);
+    const rz = -Math.sin(this.playerYaw);
+
+    const origin = { x: this.playerPos.x, y: this.playerPos.y + 1.15, z: this.playerPos.z };
+    const forwardHit = castObstacleRay(
+      origin,
+      { x: fx, y: 0, z: fz },
+      jf.distanceAhead + 0.55,
+      this.blueprint.colliders,
+      this.openDoorIds
+    );
+    const safeDist = Math.max(
+      0.92,
+      forwardHit ? Math.min(jf.distanceAhead, forwardHit.distance - 0.55) : jf.distanceAhead
+    );
+
+    const baseX = this.playerPos.x + fx * safeDist;
+    const baseZ = this.playerPos.z + fz * safeDist;
+    let safeLat = jf.lateralOffset;
+    if (Math.abs(safeLat) > 0.02) {
+      const sign = safeLat >= 0 ? 1 : -1;
+      const latHit = castObstacleRay(
+        { x: baseX, y: this.playerPos.y + 1.15, z: baseZ },
+        { x: rx * sign, y: 0, z: rz * sign },
+        Math.abs(safeLat) + 0.52,
+        this.blueprint.colliders,
+        this.openDoorIds
+      );
+      if (latHit) {
+        safeLat = sign * Math.max(0, latHit.distance - 0.52);
+      }
+    }
+
+    const ax = baseX + rx * safeLat;
+    const az = baseZ + rz * safeLat;
+    this.apparitionModel.group.position.set(ax, this.playerPos.y, az);
+    this.apparitionModel.group.rotation.y =
+      Math.atan2(this.playerPos.x - ax, this.playerPos.z - az) + jf.yawOffset;
+    this.apparitionModel.setDetailLevel(true);
+
+    const animSpeed = jf.keeperAction === 'run' ? 4.8 : 0;
+    const steps = warmPose ? 18 : 1;
+    for (let i = 0; i < steps; i++) {
+      this.apparitionModel.updateAnimation(
+        dt,
+        jf.keeperState,
+        animSpeed,
+        this.elapsedClock + i * dt,
+        jf.keeperAction,
+        jf.keeperActionProgress
+      );
+    }
+
+    this.apparitionModel.lanternLight.color.setHex(jf.lanternColorHex);
+    this.apparitionModel.lanternLight.intensity = jf.visible ? jf.lanternIntensity : 0;
+    this.apparitionModel.group.visible = jf.visible;
+  }
+
+  private updateHallwayJumpscare(dt: number, modalBlocking: boolean): void {
+    const room = findRoomAt(this.playerPos, this.blueprint.rooms);
+    const keeperDist = Math.hypot(
+      this.keeperAI.position.x - this.playerPos.x,
+      this.keeperAI.position.y - this.playerPos.y,
+      this.keeperAI.position.z - this.playerPos.z
+    );
+
+    const { nextState, triggered, ended } = stepHallwayJumpscare(this.hallwayJumpscareState, dt, {
+      room: room ?? undefined,
+      powerRestored: this.puzzles.electrical_power,
+      hasFlashlight: this.hasFlashlight,
+      flashlightOn: this.flashlightOn,
+      flashlightBattery: this.flashlightBattery,
+      isHiding: Boolean(this.hidingSpotId),
+      isCrouching: this.crouching,
+      isDead: this.deathTimer > 0,
+      modalOpen: modalBlocking,
+      keeperState: this.keeperAI.state,
+      keeperDistance: keeperDist,
+      difficulty: this.difficulty,
+      rngValue: Math.random(),
+      variantSeed: Math.random(),
+    });
+    this.hallwayJumpscareState = nextState;
+
+    if (triggered && !modalBlocking) {
+      this.sound.playHallwayJumpscare(triggered.variant, triggered.pan);
+      this.sound.playKeeperVoice(
+        triggered.variant === 'shadow_glance' ? 'taunt_hidden' : 'spotted',
+        {
+          pan: triggered.pan,
+          gain: 0.92,
+          distance: 3.5,
+          sameFloor: true,
+          verticalDelta: 0,
+          lowpassHz: 4600,
+        },
+        { textOverride: triggered.voiceLine, forceSpeak: true }
+      );
+      this.cameraTrauma = Math.max(this.cameraTrauma, 0.88);
+    }
+
+    if (nextState.active && !modalBlocking) {
+      const jf = evaluateHallwayJumpscareFrame(nextState.active);
+      this.jumpscareFlashIntensity = jf.flashIntensity;
+      this.jumpscareFlashlightMult = jf.flashlightFlicker;
+      this.jumpscareFovBoost = jf.fovBoost;
+      this.jumpscareRollOffset = jf.cameraRoll;
+      this.applyApparitionPose(jf, dt, Boolean(triggered));
+    } else {
+      this.jumpscareFlashIntensity = 0;
+      this.jumpscareFlashlightMult = 1;
+      this.jumpscareFovBoost = 0;
+      this.jumpscareRollOffset = 0;
+      if (this.apparitionModel) {
+        this.apparitionModel.group.visible = false;
+        this.apparitionModel.lanternLight.intensity = 0;
+      }
+    }
+
+    if (
+      ended ||
+      Math.abs(this.lastJumpscareHudValue - this.jumpscareFlashIntensity) > 0.04 ||
+      (this.jumpscareFlashIntensity === 0 && this.lastJumpscareHudValue !== 0)
+    ) {
+      this.lastJumpscareHudValue = this.jumpscareFlashIntensity;
+      useGameStore.getState().syncHud({ jumpscareIntensity: this.jumpscareFlashIntensity });
+    }
   }
 
   private updateFlashlight(dt: number): void {
@@ -2766,17 +3152,18 @@ export class GameEngine {
 
     const isOn = this.hasFlashlight && this.flashlightOn && this.flashlightBattery > 0;
     const flick = computeFlashlightFlicker(this.flashlightBattery, keeperDist, this.elapsedClock, isOn);
-    this.flashlightFlickerMult = flick.intensityMultiplier;
+    const combinedFlicker = flick.intensityMultiplier * this.jumpscareFlashlightMult;
+    this.flashlightFlickerMult = combinedFlicker;
 
     if (isOn) {
-      this.flashlight.intensity = 9.2 * flick.intensityMultiplier;
+      this.flashlight.intensity = 9.2 * combinedFlicker;
       this.flashlight.position.copy(this.camera.position);
       _forward.set(0, 0, -1).applyEuler(this.camera.rotation);
       this.flashlightTarget.position.copy(this.camera.position).addScaledVector(_forward, 11);
 
       // Subtle close bounce spill light illuminating immediate corridor edges naturally
       this.flashlightSpill.position.copy(this.camera.position).addScaledVector(_forward, 1.45);
-      this.flashlightSpill.intensity = 0.95 * flick.intensityMultiplier;
+      this.flashlightSpill.intensity = 0.95 * combinedFlicker;
     } else {
       this.flashlight.intensity = 0;
       this.flashlightSpill.intensity = 0;
@@ -2833,11 +3220,25 @@ export class GameEngine {
       return;
     }
 
+    const rawDist = Math.hypot(
+      this.keeperAI.position.x - this.playerPos.x,
+      this.keeperAI.position.y - this.playerPos.y,
+      this.keeperAI.position.z - this.playerPos.z
+    );
+    const keeperOccluded =
+      rawDist < 30 &&
+      !hasLineOfSight(
+        { x: this.playerPos.x, y: this.playerPos.y + 1.25, z: this.playerPos.z },
+        { x: this.keeperAI.position.x, y: this.keeperAI.position.y + 1.25, z: this.keeperAI.position.z },
+        this.blueprint.colliders,
+        this.openDoorIds
+      );
     const keeperSpatial = computeSpatialAudio(
       this.keeperAI.position,
       this.playerPos,
       this.playerYaw,
-      34
+      34,
+      keeperOccluded
     );
     const decision = this.keeperScheduler.evaluate(
       dt,
@@ -2927,14 +3328,22 @@ export class GameEngine {
       );
     }
 
-    // 3D spatialized Keeper footsteps & metallic keyring clink synced to stride
+    // 3D spatialized Keeper footsteps, creaking floorboards & metallic keyring clink synced to stride
     if (this.keeperAI.currentSpeed > 0.25) {
       this.keeperStepAccum += this.keeperAI.currentSpeed * decision.stepDt;
       const isChasingNow = this.keeperAI.state === 'CHASE' || this.keeperAI.state === 'ATTACK';
       const stepDist = isChasingNow ? 1.48 : 1.28;
       if (this.keeperStepAccum >= stepDist) {
         this.keeperStepAccum = 0;
-        this.sound.playKeeperFootstep(keeperSpatial, isChasingNow);
+        const keeperRoom = findRoomAt(this.keeperAI.position, this.blueprint.rooms);
+        const stepPlan = this.sound.playKeeperFootstep(keeperSpatial, isChasingNow, {
+          surface: keeperRoom?.floorMaterial ?? 'wood',
+          floor: keeperRoom?.floor ?? 'ground',
+          stepIndex: this.keeperStepIndex++,
+        });
+        if (stepPlan && stepPlan.cameraThumpStrength > 0.01) {
+          this.cameraTrauma = Math.max(this.cameraTrauma, stepPlan.cameraThumpStrength);
+        }
       }
     }
 
@@ -3660,6 +4069,7 @@ export class GameEngine {
     this.composer = null;
     this.mansion?.dispose();
     this.keeperModel?.dispose();
+    this.apparitionModel?.dispose();
     this.viewmodel?.dispose();
     this.textures?.dispose();
     this.sound?.dispose();

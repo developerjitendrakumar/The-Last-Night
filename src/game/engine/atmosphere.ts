@@ -21,6 +21,12 @@ export interface SpatialAudioParams {
   sameFloor: boolean;
   verticalDelta: number; // > +2.2 = overhead floor, < -2.2 = floor below
   lowpassHz: number;
+  /** Listener-relative 3D position for HRTF PannerNode (+X right, +Y up, -Z forward) */
+  localX?: number;
+  localY?: number;
+  localZ?: number;
+  /** True when solid walls or closed doors block line-of-sight between source and listener */
+  occluded?: boolean;
 }
 
 export interface LightningStormState {
@@ -136,13 +142,23 @@ export function computeSpatialAudio(
   sourcePos: Vec3,
   listenerPos: Vec3,
   listenerYaw: number,
-  maxDistance = 34
+  maxDistance = 34,
+  occluded = false
 ): SpatialAudioParams {
   const dx = sourcePos.x - listenerPos.x;
   const dy = sourcePos.y - listenerPos.y;
   const dz = sourcePos.z - listenerPos.z;
   const distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
   const sameFloor = Math.abs(dy) < 2.2;
+
+  // Transform world delta into camera/listener coordinates (+X right, +Y up, -Z forward)
+  const fx = -Math.sin(listenerYaw);
+  const fz = -Math.cos(listenerYaw);
+  const rx = Math.cos(listenerYaw);
+  const rz = -Math.sin(listenerYaw);
+  const localX = dx * rx + dz * rz;
+  const localY = dy;
+  const localZ = -(dx * fx + dz * fz);
 
   if (distance >= maxDistance || maxDistance <= 0) {
     return {
@@ -152,26 +168,29 @@ export function computeSpatialAudio(
       sameFloor,
       verticalDelta: dy,
       lowpassHz: sameFloor ? 4800 : 850,
+      localX,
+      localY,
+      localZ,
+      occluded,
     };
   }
 
-  // Listener right vector matches GameEngine: _right = (cos(yaw), 0, -sin(yaw))
-  const rx = Math.cos(listenerYaw);
-  const rz = -Math.sin(listenerYaw);
   const horizDist = Math.hypot(dx, dz);
-  const rawPan = horizDist > 0.15 ? (dx * rx + dz * rz) / horizDist : 0;
+  const rawPan = horizDist > 0.15 ? localX / horizDist : 0;
   const pan = Math.max(-1, Math.min(1, rawPan));
 
-  // Smooth terror-range rolloff + floor occlusion damping so approaching footsteps carry down corridors
+  // Smooth terror-range rolloff + floor & wall/door occlusion damping
   const norm = Math.max(0, 1 - distance / maxDistance);
-  const floorMult = sameFloor ? 1.0 : 0.56;
-  const gain = Math.pow(norm, 1.35) * floorMult;
+  const floorMult = sameFloor ? 1.0 : 0.6;
+  const occlusionMult = occluded ? 0.68 : 1.0;
+  const gain = Math.pow(norm, 1.32) * floorMult * occlusionMult;
 
-  const lowpassHz = sameFloor
-    ? Math.round(1400 + norm * 4200)
-    : Math.round(480 + norm * 520);
+  const baseLowpass = sameFloor
+    ? 1450 + norm * 4200
+    : 460 + norm * 540;
+  const lowpassHz = Math.round(occluded ? baseLowpass * 0.52 : baseLowpass);
 
-  return { pan, gain, distance, sameFloor, verticalDelta: dy, lowpassHz };
+  return { pan, gain, distance, sameFloor, verticalDelta: dy, lowpassHz, localX, localY, localZ, occluded };
 }
 
 /**

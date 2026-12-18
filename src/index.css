@@ -68,6 +68,85 @@ body,
   background: rgba(201, 138, 60, 0.6);
 }
 
+@keyframes candle-darkness-breathe {
+  0%, 100% {
+    opacity: var(--darkness-alpha, 0.85);
+  }
+  23% {
+    opacity: calc(var(--darkness-alpha, 0.85) * 0.92);
+  }
+  47% {
+    opacity: min(1, calc(var(--darkness-alpha, 0.85) * 1.07));
+  }
+  68% {
+    opacity: calc(var(--darkness-alpha, 0.85) * 0.95);
+  }
+  84% {
+    opacity: min(1, calc(var(--darkness-alpha, 0.85) * 1.09));
+  }
+}
+
+@keyframes candle-shadow-sway-a {
+  0%, 100% {
+    transform: translate3d(0%, 0%, 0) rotate(-3deg) scale(1);
+    opacity: 0.72;
+  }
+  19% {
+    transform: translate3d(2.4%, -1.4%, 0) rotate(-1.5deg) scale(1.04);
+    opacity: 0.92;
+  }
+  41% {
+    transform: translate3d(-1.8%, 1.2%, 0) rotate(-4.2deg) scale(0.97);
+    opacity: 0.56;
+  }
+  63% {
+    transform: translate3d(3.1%, 0.6%, 0) rotate(-2.1deg) scale(1.05);
+    opacity: 0.95;
+  }
+  82% {
+    transform: translate3d(-1.1%, -1.2%, 0) rotate(-3.6deg) scale(0.99);
+    opacity: 0.66;
+  }
+}
+
+@keyframes candle-shadow-sway-b {
+  0%, 100% {
+    transform: translate3d(0%, 0%, 0) rotate(2.5deg) scale(1);
+    opacity: 0.68;
+  }
+  26% {
+    transform: translate3d(-2.8%, 1.6%, 0) rotate(4deg) scale(1.05);
+    opacity: 0.9;
+  }
+  51% {
+    transform: translate3d(1.6%, -1.4%, 0) rotate(1.2deg) scale(0.96);
+    opacity: 0.52;
+  }
+  74% {
+    transform: translate3d(-2.2%, -0.8%, 0) rotate(3.4deg) scale(1.04);
+    opacity: 0.88;
+  }
+}
+
+@keyframes candle-flame-flicker {
+  0%, 100% { opacity: 0.82; }
+  12% { opacity: 0.96; }
+  21% { opacity: 0.58; }
+  33% { opacity: 0.9; }
+  48% { opacity: 0.64; }
+  57% { opacity: 1; }
+  71% { opacity: 0.52; }
+  86% { opacity: 0.88; }
+}
+
+@keyframes blood-heartbeat-pulse {
+  0%, 100% { opacity: var(--blood-alpha, 0.7); }
+  14% { opacity: min(1, calc(var(--blood-alpha, 0.7) * 1.16)); }
+  24% { opacity: calc(var(--blood-alpha, 0.7) * 0.92); }
+  36% { opacity: min(1, calc(var(--blood-alpha, 0.7) * 1.24)); }
+  56% { opacity: calc(var(--blood-alpha, 0.7) * 0.86); }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

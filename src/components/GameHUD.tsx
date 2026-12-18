@@ -3,6 +3,7 @@ import { ACT_TITLES, ITEM_BY_ID } from '../game/core/constants';
 import { platformAdapter } from '../game/core/platform';
 import { useGameStore } from '../stores/gameStore';
 import { ItemIcon } from './ItemIcons';
+import { ScreenEffectsOverlay } from './ScreenEffectsOverlay';
 
 interface GameHUDProps {
   onPause: () => void;
@@ -50,8 +51,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   const isMobileTouch = useGameStore((s) => s.isMobileTouch);
   const orientation = useGameStore((s) => s.orientation);
   const damageFlash = useGameStore((s) => s.damageFlash);
+  const jumpscareIntensity = useGameStore((s) => s.jumpscareIntensity);
   const nightTransitionText = useGameStore((s) => s.nightTransitionText);
   const toast = useGameStore((s) => s.toast);
+  const powerRestored = useGameStore((s) => s.puzzles.electrical_power);
 
   const equippedItem = equippedItemId ? ITEM_BY_ID[equippedItemId] : null;
   const actMeta = ACT_TITLES[act];
@@ -60,13 +63,17 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
   return (
     <div className="fixed inset-0 z-10 pointer-events-none select-none">
-      {/* Subtle permanent cinematic dark horror lens vignette (zero backdrop-filter, center 100% open) */}
-      <div
-        className="fixed inset-0 pointer-events-none"
-        style={{
-          background:
-            'radial-gradient(ellipse 76% 74% at 50% 50%, rgba(0,0,0,0) 48%, rgba(4,5,8,0.48) 88%, rgba(2,3,6,0.72) 100%)',
-        }}
+      {/* Heavy radial darkness, flickering candle shadows, and low-health blood splatter stains */}
+      <ScreenEffectsOverlay
+        floor={floor}
+        powerRestored={powerRestored}
+        hasLitFlashlight={hasFlashlight && flashlightOn && flashlightBattery > 0}
+        isHiding={isHiding}
+        keeperAlertness={keeperAlertness}
+        attemptsRemaining={attemptsRemaining}
+        maxAttempts={maxAttempts}
+        damageFlash={damageFlash}
+        jumpscareIntensity={jumpscareIntensity}
       />
 
       {/* Dynamic proximity & chase crimson adrenaline vignette when Keeper is close or pursuing */}
@@ -168,6 +175,34 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               'radial-gradient(ellipse 62% 62% at 50% 50%, rgba(120, 14, 16, 0.22) 15%, rgba(132, 12, 16, 0.66) 72%, rgba(48, 4, 6, 0.92) 100%)',
           }}
         />
+      )}
+      {jumpscareIntensity > 0.02 && (
+        <div
+          className="fixed inset-0 pointer-events-none"
+          data-testid="jumpscare-overlay"
+          style={{
+            opacity: Math.min(1, jumpscareIntensity),
+            background:
+              'radial-gradient(ellipse 46% 52% at 50% 45%, rgba(0, 0, 0, 0) 0%, rgba(28, 2, 4, 0.18) 38%, rgba(138, 10, 14, 0.58) 72%, rgba(8, 1, 2, 0.95) 100%)',
+          }}
+        >
+          {/* Subtle dark analog horizontal interference bars */}
+          <div
+            className="fixed inset-0"
+            style={{
+              backgroundImage:
+                'repeating-linear-gradient(180deg, rgba(0, 0, 0, 0) 0px, rgba(0, 0, 0, 0) 4px, rgba(16, 2, 4, 0.15) 4px, rgba(16, 2, 4, 0.15) 6px)',
+              mixBlendMode: 'multiply',
+            }}
+          />
+          {/* High-contrast flash edges framing The Keeper apparition */}
+          <div
+            className="fixed inset-0"
+            style={{
+              boxShadow: 'inset 0 0 130px 36px rgba(175, 14, 18, 0.85)',
+            }}
+          />
+        </div>
       )}
       {nightTransitionText && (
         <div
