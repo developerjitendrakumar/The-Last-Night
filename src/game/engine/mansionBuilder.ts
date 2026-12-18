@@ -2,8 +2,10 @@ import * as THREE from 'three';
 import { FLOOR_HEIGHT, ITEM_CATALOG } from '../core/constants';
 import type { DoorDef, HidingSpotDef, ItemDef, PuzzleStationDef, Vec3 } from '../core/types';
 import { CHECKPOINT_DEFS } from '../mechanics/gameplaySystems';
+import { buildDetailedItemModel } from './itemModels';
 import type { MansionBlueprint, PropDef, SlabCutoutDef, WallSegmentDef } from './mansionData';
 import type { ProceduralTextureSet } from './textures';
+import { applyProportionalBoxUVs } from './uvUtils';
 
 export interface DoorRuntime {
   def: DoorDef;
@@ -188,13 +190,13 @@ export function buildMansionScene(
       color: 0xd4dae2,
       map: textures.cobblestone,
       normalMap: textures.cobblestoneNormal,
-      normalScale: new THREE.Vector2(0.85, 0.85),
+      normalScale: new THREE.Vector2(0.6, 0.6),
       roughnessMap: textures.cobblestoneRoughness,
       roughness: 0.88,
-      metalness: 0.08,
-      clearcoat: 0.42,
-      clearcoatRoughness: 0.26,
-      envMapIntensity: 1.05,
+      metalness: 0.06,
+      clearcoat: 0.24,
+      clearcoatRoughness: 0.32,
+      envMapIntensity: 0.9,
     })
   );
   const matPlaster = track(
@@ -202,7 +204,7 @@ export function buildMansionScene(
       color: 0xe2dad0,
       map: textures.plasterWall,
       normalMap: textures.plasterNormal,
-      normalScale: new THREE.Vector2(0.75, 0.75),
+      normalScale: new THREE.Vector2(0.48, 0.48),
       roughnessMap: textures.plasterRoughness,
       roughness: 0.98,
       metalness: 0.02,
@@ -214,7 +216,7 @@ export function buildMansionScene(
       color: 0xd0c9c0,
       map: textures.brickWall,
       normalMap: textures.brickNormal,
-      normalScale: new THREE.Vector2(1.0, 1.0),
+      normalScale: new THREE.Vector2(0.95, 0.95),
       roughnessMap: textures.brickRoughness,
       roughness: 0.98,
       metalness: 0.02,
@@ -224,23 +226,31 @@ export function buildMansionScene(
   const matDarkWood = track(
     new THREE.MeshPhysicalMaterial({
       color: 0x3b2618,
-      normalMap: textures.woodNormal,
-      normalScale: new THREE.Vector2(0.45, 0.45),
-      roughness: 0.62,
-      metalness: 0.06,
-      clearcoat: 0.14,
-      clearcoatRoughness: 0.42,
-      envMapIntensity: 0.72,
+      normalMap: textures.furnitureWoodNormal,
+      normalScale: new THREE.Vector2(0.38, 0.38),
+      roughness: 0.58,
+      metalness: 0.05,
+      clearcoat: 0.16,
+      clearcoatRoughness: 0.4,
+      envMapIntensity: 0.75,
     })
   );
   const matAgedWood = track(
     new THREE.MeshStandardMaterial({
       color: 0x573d29,
-      normalMap: textures.woodNormal,
-      normalScale: new THREE.Vector2(0.5, 0.5),
-      roughness: 0.72,
+      normalMap: textures.furnitureWoodNormal,
+      normalScale: new THREE.Vector2(0.42, 0.42),
+      roughness: 0.68,
       metalness: 0.05,
-      envMapIntensity: 1.0,
+      envMapIntensity: 0.95,
+    })
+  );
+  const matFountainStone = track(
+    new THREE.MeshStandardMaterial({
+      color: 0x5a6068,
+      roughness: 0.88,
+      metalness: 0.04,
+      envMapIntensity: 0.65,
     })
   );
   const matIron = track(
@@ -340,6 +350,24 @@ export function buildMansionScene(
       map: textures.paintingCanvas,
       roughness: 0.65,
       metalness: 0.04,
+    })
+  );
+  const matBookSpines = track(
+    new THREE.MeshPhysicalMaterial({
+      color: 0xffffff,
+      map: textures.bookSpines,
+      roughness: 0.62,
+      metalness: 0.08,
+      clearcoat: 0.14,
+      envMapIntensity: 0.9,
+    })
+  );
+  const matSheetMusic = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: textures.sheetMusic,
+      roughness: 0.88,
+      metalness: 0.02,
     })
   );
   const matGlass = track(
@@ -554,7 +582,12 @@ export function buildMansionScene(
       const rw = r.maxX - r.minX;
       const rd = r.maxZ - r.minZ;
       if (rw < 0.05 || rd < 0.05) continue;
-      const mesh = new THREE.Mesh(track(new THREE.BoxGeometry(rw, thickness, rd)), mat);
+      const slabGeo = track(new THREE.BoxGeometry(rw, thickness, rd));
+      applyProportionalBoxUVs(slabGeo, rw, thickness, rd, {
+        tileWidthMeters: 3.6,
+        tileHeightMeters: 3.6,
+      });
+      const mesh = new THREE.Mesh(slabGeo, mat);
       mesh.position.set((r.minX + r.maxX) * 0.5, yCenter, (r.minZ + r.maxZ) * 0.5);
       mesh.receiveShadow = receiveShadow;
       root.add(mesh);
@@ -675,10 +708,22 @@ export function buildMansionScene(
     }
   }
 
-  // Pitched Gothic Roof over Mansion (cleanly fitted over the 28x28m footprint + cornice trim)
+  // Pitched Gothic Slate Roof over Mansion (cleanly fitted over the 28x28m footprint + cornice trim)
   const roofGroup = new THREE.Group();
   const roofMainGeo = track(new THREE.ConeGeometry(20.4, 5.8, 4));
-  const roofMat = track(new THREE.MeshStandardMaterial({ color: 0x16191f, roughness: 0.86, metalness: 0.18 }));
+  const roofMat = track(
+    new THREE.MeshPhysicalMaterial({
+      color: 0xffffff,
+      map: textures.roofSlate,
+      normalMap: textures.roofSlateNormal,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      roughness: 0.62,
+      metalness: 0.14,
+      clearcoat: 0.34,
+      clearcoatRoughness: 0.28,
+      envMapIntensity: 1.05,
+    })
+  );
   const roofMesh = new THREE.Mesh(roofMainGeo, roofMat);
   roofMesh.rotation.y = Math.PI / 4;
   roofMesh.position.set(0, FLOOR_HEIGHT * 3 + 2.85, 0);
@@ -687,19 +732,42 @@ export function buildMansionScene(
   roofGroup.add(roofMesh, cornice);
 
   const chimneyGeo = track(new THREE.BoxGeometry(1.6, 5.2, 1.6));
+  applyProportionalBoxUVs(chimneyGeo, 1.6, 5.2, 1.6, {
+    tileWidthMeters: 3.4,
+    tileHeightMeters: 3.4,
+  });
   const chim1 = new THREE.Mesh(chimneyGeo, matBrick);
   chim1.position.set(-10.5, FLOOR_HEIGHT * 3 + 2.4, -3);
   const chim2 = new THREE.Mesh(chimneyGeo, matBrick);
   chim2.position.set(10.5, FLOOR_HEIGHT * 3 + 2.4, -4);
   roofGroup.add(chim1, chim2);
 
-  // Front Porch Columns & Pediment
-  const colGeo = track(new THREE.CylinderGeometry(0.28, 0.34, 4.1, 10));
+  // Front Porch Columns, Coach Lanterns & Pediment
+  const colGeo = track(new THREE.CylinderGeometry(0.28, 0.34, 4.1, 12));
   for (const px of [-3.6, -1.8, 1.8, 3.6]) {
     const col = new THREE.Mesh(colGeo, matConcrete);
     col.position.set(px, 2.05, 15.6);
     col.castShadow = true;
     roofGroup.add(col);
+  }
+  const lanternBulbMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xffe2a8,
+      emissive: 0xffa43c,
+      emissiveIntensity: 2.2,
+      roughness: 0.2,
+    })
+  );
+  const lanternCageGeo = track(new THREE.CylinderGeometry(0.14, 0.11, 0.28, 6));
+  const lanternCapGeo = track(new THREE.ConeGeometry(0.18, 0.14, 6));
+  for (const lx of [-1.8, 1.8]) {
+    const bracket = new THREE.Mesh(track(new THREE.BoxGeometry(0.08, 0.08, 0.34)), matIron);
+    bracket.position.set(lx, 2.75, 15.88);
+    const glass = new THREE.Mesh(lanternCageGeo, lanternBulbMat);
+    glass.position.set(lx, 2.6, 16.0);
+    const cap = new THREE.Mesh(lanternCapGeo, matIron);
+    cap.position.set(lx, 2.8, 16.0);
+    roofGroup.add(bracket, glass, cap);
   }
   const porchSlab = new THREE.Mesh(track(new THREE.BoxGeometry(8.6, 0.25, 2.4)), matConcrete);
   porchSlab.position.set(0, 0.08, 15.1);
@@ -928,13 +996,28 @@ export function buildMansionScene(
     yBottom: number,
     height: number,
     thickness: number,
-    mat: THREE.Material
+    mat: THREE.Material,
+    isDoorHeader = false
   ) => {
     const dx = x2 - x1;
     const dz = z2 - z1;
     const len = Math.hypot(dx, dz);
     if (len < 0.05 || height < 0.05) return;
     const geo = track(new THREE.BoxGeometry(len, height, thickness));
+    if (mat === matPlaster) {
+      applyProportionalBoxUVs(geo, len, height, thickness, {
+        tileWidthMeters: 6.2,
+        tileHeightMeters: FLOOR_HEIGHT,
+        preserveVerticalBand: true,
+        vMin: isDoorHeader ? 0.58 : 0,
+        vMax: 1,
+      });
+    } else if (mat === matBrick || mat === matConcrete) {
+      applyProportionalBoxUVs(geo, len, height, thickness, {
+        tileWidthMeters: 8.5,
+        tileHeightMeters: 5.5,
+      });
+    }
     const mesh = new THREE.Mesh(geo, mat);
     mesh.position.set((x1 + x2) * 0.5, yBottom + height * 0.5, (z1 + z2) * 0.5);
     mesh.rotation.y = -Math.atan2(dz, dx);
@@ -1018,7 +1101,8 @@ export function buildMansionScene(
           w.y + opening.height,
           topH,
           w.thickness,
-          mat
+          mat,
+          true
         );
       }
       const jambGeo = track(new THREE.BoxGeometry(0.14, opening.height, w.thickness + 0.06));
@@ -1449,15 +1533,20 @@ export function buildMansionScene(
       case 'bookshelf': {
         const frame = new THREE.Mesh(track(new THREE.BoxGeometry(w, h, d)), matDarkWood);
         frame.position.y = h * 0.5;
-        g.add(frame);
+        const crown = new THREE.Mesh(track(new THREE.BoxGeometry(w + 0.1, 0.1, d + 0.08)), matDarkWood);
+        crown.position.y = h + 0.04;
+        g.add(frame, crown);
         const shelfCount = 4;
         for (let s = 0; s < shelfCount; s++) {
-          const row = new THREE.Mesh(
-            track(new THREE.BoxGeometry(w * 0.72, 0.3, d - 0.22)),
-            s % 2 === 0 ? matFabric : matAgedWood
+          const sy = 0.45 + s * ((h - 0.72) / shelfCount);
+          const plank = new THREE.Mesh(track(new THREE.BoxGeometry(w + 0.04, 0.05, d - 0.06)), matAgedWood);
+          plank.position.set(0, sy - 0.16, 0);
+          const books = new THREE.Mesh(
+            track(new THREE.BoxGeometry(w + 0.04, 0.28, d - 0.24)),
+            matBookSpines
           );
-          row.position.set(0, 0.55 + s * ((h - 0.8) / shelfCount), 0);
-          g.add(row);
+          books.position.set(0, sy, 0);
+          g.add(plank, books);
         }
         break;
       }
@@ -1498,17 +1587,32 @@ export function buildMansionScene(
         break;
       }
       case 'fireplace': {
-        const hearth = new THREE.Mesh(track(new THREE.BoxGeometry(w + 0.2, 0.18, d + 0.3)), matConcrete);
+        const hearth = new THREE.Mesh(track(new THREE.BoxGeometry(w + 0.22, 0.18, d + 0.32)), matConcrete);
         hearth.position.y = 0.09;
         const surround = new THREE.Mesh(track(new THREE.BoxGeometry(w, h, d)), matBrick);
         surround.position.y = h * 0.5;
-        const mantel = new THREE.Mesh(track(new THREE.BoxGeometry(w + 0.28, 0.18, d + 0.22)), matDarkWood);
+        const mantel = new THREE.Mesh(track(new THREE.BoxGeometry(w + 0.3, 0.16, d + 0.24)), matDarkWood);
         mantel.position.y = h + 0.04;
-        const firebox = new THREE.Mesh(track(new THREE.BoxGeometry(w * 0.56, 0.95, 0.28)), matIron);
+        const firebox = new THREE.Mesh(track(new THREE.BoxGeometry(w * 0.58, 0.96, 0.28)), matIron);
         firebox.position.set(0, 0.62, -d * 0.42);
-        const embers = new THREE.Mesh(track(new THREE.BoxGeometry(w * 0.46, 0.18, 0.22)), matEmber);
-        embers.position.set(0, 0.28, -d * 0.46);
-        g.add(hearth, surround, mantel, firebox, embers);
+        const embers = new THREE.Mesh(track(new THREE.BoxGeometry(w * 0.46, 0.14, 0.22)), matEmber);
+        embers.position.set(0, 0.24, -d * 0.46);
+        const logGeo = track(new THREE.CylinderGeometry(0.065, 0.075, w * 0.42, 8));
+        const log1 = new THREE.Mesh(logGeo, matDarkWood);
+        log1.rotation.z = Math.PI * 0.5;
+        log1.rotation.y = 0.14;
+        log1.position.set(0, 0.32, -d * 0.46);
+        const log2 = new THREE.Mesh(logGeo, matDarkWood);
+        log2.rotation.z = Math.PI * 0.5;
+        log2.rotation.y = -0.22;
+        log2.position.set(0, 0.4, -d * 0.46);
+        const andironGeo = track(new THREE.BoxGeometry(0.06, 0.26, 0.22));
+        for (const ax of [-w * 0.22, w * 0.22]) {
+          const iron = new THREE.Mesh(andironGeo, matIron);
+          iron.position.set(ax, 0.28, -d * 0.52);
+          g.add(iron);
+        }
+        g.add(hearth, surround, mantel, firebox, embers, log1, log2);
         break;
       }
       case 'bathtub': {
@@ -1529,15 +1633,28 @@ export function buildMansionScene(
         const lid = new THREE.Mesh(track(new THREE.BoxGeometry(2.05, 0.06, 1.4)), matIron);
         lid.position.set(0, 1.25, -0.15);
         lid.rotation.x = -0.25;
+        const propStick = new THREE.Mesh(track(new THREE.CylinderGeometry(0.015, 0.015, 0.52, 6)), matBrass);
+        propStick.position.set(0.75, 1.12, 0.25);
+        propStick.rotation.x = 0.18;
         const keys = new THREE.Mesh(track(new THREE.BoxGeometry(1.75, 0.06, 0.28)), matCeramic);
         keys.position.set(0, 0.78, 0.74);
+        const sharps = new THREE.Mesh(track(new THREE.BoxGeometry(1.68, 0.03, 0.14)), matIron);
+        sharps.position.set(0, 0.82, 0.67);
+        const musicStand = new THREE.Mesh(track(new THREE.BoxGeometry(0.55, 0.32, 0.02)), matDarkWood);
+        musicStand.position.set(0, 1.16, 0.48);
+        musicStand.rotation.x = -0.18;
+        const sheet = new THREE.Mesh(track(new THREE.BoxGeometry(0.42, 0.26, 0.015)), matSheetMusic);
+        sheet.position.set(0, 1.17, 0.495);
+        sheet.rotation.x = -0.18;
         const pLeg = track(new THREE.CylinderGeometry(0.06, 0.04, 0.74, 8));
         for (const [lx, lz] of [[-0.85, -0.6], [0.85, -0.6], [0, 0.6]]) {
           const l = new THREE.Mesh(pLeg, matIron);
           l.position.set(lx, 0.37, lz);
           g.add(l);
         }
-        g.add(body, lid, keys);
+        const pedalBar = new THREE.Mesh(track(new THREE.BoxGeometry(0.32, 0.05, 0.12)), matBrass);
+        pedalBar.position.set(0, 0.08, 0.62);
+        g.add(body, lid, propStick, keys, sharps, musicStand, sheet, pedalBar);
         addContactShadow(p.x, p.y, p.z, 1.45);
         break;
       }
@@ -1781,18 +1898,18 @@ export function buildMansionScene(
     const lod = new THREE.LOD();
     lod.position.set(0, 0, 19.5);
     const hi = new THREE.Group();
-    const basin = new THREE.Mesh(track(new THREE.CylinderGeometry(2.1, 2.3, 0.65, 14)), matConcrete);
+    const basin = new THREE.Mesh(track(new THREE.CylinderGeometry(2.1, 2.3, 0.65, 18)), matFountainStone);
     basin.position.y = 0.325;
-    const water = new THREE.Mesh(track(new THREE.CylinderGeometry(1.85, 1.85, 0.08, 12)), matGlass);
+    const water = new THREE.Mesh(track(new THREE.CylinderGeometry(1.85, 1.85, 0.08, 16)), matGlass);
     water.position.y = 0.56;
-    const ped = new THREE.Mesh(track(new THREE.CylinderGeometry(0.45, 0.62, 1.5, 10)), matConcrete);
+    const ped = new THREE.Mesh(track(new THREE.CylinderGeometry(0.45, 0.62, 1.5, 14)), matFountainStone);
     ped.position.y = 1.1;
-    const bowl = new THREE.Mesh(track(new THREE.CylinderGeometry(1.05, 0.35, 0.35, 10)), matConcrete);
+    const bowl = new THREE.Mesh(track(new THREE.CylinderGeometry(1.05, 0.35, 0.35, 16)), matFountainStone);
     bowl.position.y = 1.85;
     bowl.rotation.z = 0.12;
     hi.add(basin, water, ped, bowl);
 
-    const lo = new THREE.Mesh(track(new THREE.CylinderGeometry(1.8, 2.2, 1.5, 6)), matConcrete);
+    const lo = new THREE.Mesh(track(new THREE.CylinderGeometry(1.8, 2.2, 1.5, 8)), matFountainStone);
     lo.position.y = 0.75;
 
     lod.addLevel(hi, 0);
@@ -2054,8 +2171,15 @@ export function buildMansionScene(
       led.position.set(0.32, -0.22, -0.14);
       g.add(consoleBody, screen, led);
     } else {
-      const led = new THREE.Mesh(track(new THREE.SphereGeometry(0.09, 8, 8)), statusMat);
-      led.position.set(0, 0.35, 0);
+      const led = new THREE.Mesh(track(new THREE.SphereGeometry(0.055, 8, 8)), statusMat);
+      if (def.id === 'escape_main_gate') {
+        const plate = new THREE.Mesh(track(new THREE.BoxGeometry(0.05, 0.28, 0.18)), matIron);
+        plate.position.set(3.11, 0.05, 0.8);
+        led.position.set(3.08, 0.08, 0.8);
+        g.add(plate);
+      } else {
+        led.position.set(0, 0.35, 0);
+      }
       g.add(led);
     }
 
@@ -2106,61 +2230,30 @@ export function buildMansionScene(
   }
 
   // =========================================================================
-  // 11. COLLECTIBLE ITEMS (Composite recognizable 3D silhouettes)
+  // 11. COLLECTIBLE ITEMS (High-detail bespoke 3D PBR props)
   // =========================================================================
   const items = new Map<string, ItemRuntime>();
 
   const buildItemGroup = (def: ItemDef): THREE.Group => {
-    const g = new THREE.Group();
-    const itemMat = track(
-      new THREE.MeshStandardMaterial({
-        color: def.color,
-        emissive: def.color,
-        emissiveIntensity: 0.22,
-        roughness: def.category === 'special' ? 0.85 : 0.32,
-        metalness: def.category === 'special' ? 0.05 : 0.72,
-      })
-    );
-
-    if (def.category === 'key') {
-      const ring = new THREE.Mesh(track(new THREE.TorusGeometry(0.07, 0.02, 6, 12)), itemMat);
-      const shaft = new THREE.Mesh(track(new THREE.CylinderGeometry(0.018, 0.018, 0.22, 6)), itemMat);
-      shaft.rotation.z = Math.PI / 2;
-      shaft.position.x = 0.14;
-      const tooth = new THREE.Mesh(track(new THREE.BoxGeometry(0.05, 0.06, 0.02)), itemMat);
-      tooth.position.set(0.21, -0.03, 0);
-      g.add(ring, shaft, tooth);
-    } else if (def.id === 'flashlight') {
-      const tube = new THREE.Mesh(track(new THREE.CylinderGeometry(0.04, 0.045, 0.32, 10)), itemMat);
-      tube.rotation.z = Math.PI / 2;
-      const head = new THREE.Mesh(track(new THREE.CylinderGeometry(0.065, 0.045, 0.09, 10)), matBrass);
-      head.rotation.z = Math.PI / 2;
-      head.position.x = 0.18;
-      g.add(tube, head);
-    } else if (def.category === 'special') {
-      const page = new THREE.Mesh(track(new THREE.BoxGeometry(0.32, 0.018, 0.42)), itemMat);
-      const stripe = new THREE.Mesh(track(new THREE.BoxGeometry(0.22, 0.022, 0.04)), matDarkWood);
-      stripe.position.z = -0.08;
-      g.add(page, stripe);
-    } else if (def.id === 'fuel_canister' || def.id === 'car_battery') {
-      const box = new THREE.Mesh(track(new THREE.BoxGeometry(0.36, 0.38, 0.24)), itemMat);
-      box.position.y = 0.19;
-      const cap = new THREE.Mesh(track(new THREE.CylinderGeometry(0.045, 0.045, 0.08, 8)), matIron);
-      cap.position.set(0.1, 0.41, 0);
-      g.add(box, cap);
-    } else {
-      const handle = new THREE.Mesh(track(new THREE.BoxGeometry(0.34, 0.06, 0.09)), itemMat);
-      const head = new THREE.Mesh(track(new THREE.BoxGeometry(0.12, 0.12, 0.14)), matIron);
-      head.position.x = 0.16;
-      g.add(handle, head);
-    }
+    const g = buildDetailedItemModel(def.id, {
+      textures,
+      color: def.color,
+      forViewmodel: false,
+      track,
+    });
+    g.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+      }
+    });
     return g;
   };
 
   for (const def of ITEM_CATALOG) {
     const g = buildItemGroup(def);
     g.position.set(def.initialPosition.x, def.initialPosition.y, def.initialPosition.z);
-    const hitMesh = new THREE.Mesh(track(new THREE.SphereGeometry(0.58, 8, 8)), matInvisibleHit);
+    const hitMesh = new THREE.Mesh(track(new THREE.SphereGeometry(0.6, 8, 8)), matInvisibleHit);
     hitMesh.userData = { interactKind: 'item', id: def.id };
     g.add(hitMesh);
     interactableMeshes.push(hitMesh);

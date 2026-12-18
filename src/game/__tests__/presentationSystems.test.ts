@@ -116,3 +116,229 @@ test('stepLightningStorm deterministically triggers a lightning flash and delaye
   assert.ok(peakFlash > 0.85, `lightning peak should reach bright intensity, got ${peakFlash}`);
   assert.equal(sawThunder, true, 'delayed thunder clap should fire after the lightning flash');
 });
+
+test('computeSpatialAudio extends default terror hearing range to 34m and exposes overhead verticalDelta', () => {
+  const listener = { x: 0, y: 0, z: 0 };
+  const downHall = computeSpatialAudio({ x: 0, y: 0, z: -28 }, listener, 0);
+  assert.ok(downHall.gain > 0, 'Keeper at 28m should still be audibly approaching within 34m range');
+
+  const overhead = computeSpatialAudio({ x: 2, y: 3.6, z: 0 }, listener, 0);
+  assert.equal(overhead.sameFloor, false);
+  assert.ok(overhead.verticalDelta > 2.2, 'upstairs source should report positive overhead verticalDelta');
+});
+
+test('HorrorSoundEngine synthesizes mansion ambience, pickups, hiding transitions, and Keeper approach/frustration audio safely', async () => {
+  const { HorrorSoundEngine } = await import('../audio/soundEngine');
+  const makeParam = () => ({
+    value: 0,
+    setValueAtTime() {},
+    linearRampToValueAtTime() {},
+    exponentialRampToValueAtTime() {},
+    setTargetAtTime() {},
+  });
+  const makeNode = () => ({
+    gain: makeParam(),
+    frequency: makeParam(),
+    Q: makeParam(),
+    pan: makeParam(),
+    type: 'sine',
+    buffer: null as unknown,
+    loop: false,
+    connect() {},
+    start() {},
+    stop() {},
+  });
+  class MockAudioContext {
+    state = 'running';
+    currentTime = 1.0;
+    sampleRate = 44100;
+    destination = {};
+    resume = async () => {};
+    close = async () => {};
+    createGain = () => makeNode();
+    createBiquadFilter = () => makeNode();
+    createOscillator = () => makeNode();
+    createStereoPanner = () => makeNode();
+    createBuffer = (_c: number, len: number) => ({
+      getChannelData: () => new Float32Array(len),
+    });
+    createBufferSource = () => makeNode();
+  }
+
+  const prevWindow = (globalThis as Record<string, unknown>).window;
+  (globalThis as Record<string, unknown>).window = { AudioContext: MockAudioContext };
+  try {
+    const sound = new HorrorSoundEngine({
+      masterVolume: 0.8,
+      musicVolume: 0.6,
+      sfxVolume: 0.8,
+      mouseSensitivity: 1,
+      touchSensitivity: 1,
+      headBob: true,
+      quality: 'high',
+      mobileButtonScale: 1,
+      muted: false,
+      storyMode: true,
+    });
+    sound.initOnUserGesture();
+    assert.equal(sound.isInitialized(), true);
+
+    const spatial = computeSpatialAudio({ x: 3, y: 3.6, z: -4 }, { x: 0, y: 0, z: 0 }, 0);
+    sound.updateMenuAtmosphere(0.2);
+    sound.updateAtmosphere(0.2, 8, false, true, true, false, spatial, false, 'ground', true, true);
+    sound.playKeeperFootstep(spatial, true);
+    sound.playKeeperUnpredictableCue('taunt_mutter', spatial);
+    sound.playKeeperUnpredictableCue('frustrated_snarl', spatial);
+    sound.playKeeperFrustratedSound(spatial, true);
+    sound.playPickup('key');
+    sound.playPickup('document');
+    sound.playPickup('tool');
+    sound.playPickup('battery');
+    sound.playPickup('medkit');
+    sound.playHidingTransition(true, 'wardrobe');
+    sound.playHidingTransition(false, 'under_bed');
+    sound.playCheckpointChime();
+    sound.playFootstep(true, false, 'basement');
+    sound.playFootstep(false, false, 'outdoor');
+    sound.playKeeperVoice('taunt_hidden', spatial);
+    sound.playKeeperVoice('spotted', spatial);
+    sound.dispose();
+    assert.equal(sound.isInitialized(), false);
+  } finally {
+    if (prevWindow === undefined) {
+      delete (globalThis as Record<string, unknown>).window;
+    } else {
+      (globalThis as Record<string, unknown>).window = prevWindow;
+    }
+  }
+});
+
+test('KeeperVoiceController picks deep male voices, enforces cooldown/priority interrupts, and speaks via Web Speech', async () => {
+  const {
+    KeeperVoiceController,
+    computeKeeperSpeechParams,
+    pickKeeperSpeechVoice,
+  } = await import('../audio/keeperVoice');
+
+  const picked = pickKeeperSpeechVoice([
+    { name: 'Google US English Female', lang: 'en-US', default: true },
+    { name: 'Google UK English Male', lang: 'en-GB', default: false },
+    { name: 'Fallback Voice', lang: 'fr-FR', default: false },
+  ]);
+  assert.equal(picked?.name, 'Google UK English Male');
+
+  const closeSpatial = computeSpatialAudio({ x: 0, y: 0, z: -4 }, { x: 0, y: 0, z: 0 }, 0);
+  const farSpatial = computeSpatialAudio({ x: 0, y: 0, z: -32 }, { x: 0, y: 0, z: 0 }, 0);
+  const activeSettings = { muted: false, masterVolume: 0.9, sfxVolume: 0.85 };
+
+  const mutedParams = computeKeeperSpeechParams('spotted', closeSpatial, {
+    muted: true,
+    masterVolume: 0.9,
+    sfxVolume: 0.85,
+  });
+  assert.equal(mutedParams.volume, 0);
+
+  const farParams = computeKeeperSpeechParams('prowl', farSpatial, activeSettings);
+  assert.equal(farParams.volume, 0);
+
+  const closeParams = computeKeeperSpeechParams('taunt_hidden', closeSpatial, activeSettings);
+  assert.ok(closeParams.volume > 0.3 && closeParams.pitch < 0.5 && closeParams.rate < 0.85);
+
+  const spokenCalls: Array<{ text: string; pitch: number; rate: number; volume: number }> = [];
+  let cancelCount = 0;
+  let mockSpeaking = false;
+
+  const prevWindow = (globalThis as Record<string, unknown>).window;
+  const prevUtterance = (globalThis as Record<string, unknown>).SpeechSynthesisUtterance;
+  (globalThis as Record<string, unknown>).SpeechSynthesisUtterance = class MockUtterance {
+    text: string;
+    voice: unknown = null;
+    lang = 'en-US';
+    pitch = 1;
+    rate = 1;
+    volume = 1;
+    constructor(text: string) {
+      this.text = text;
+    }
+  };
+  (globalThis as Record<string, unknown>).window = {
+    speechSynthesis: {
+      get speaking() {
+        return mockSpeaking;
+      },
+      getVoices: () => [{ name: 'Microsoft George - English (United Kingdom)', lang: 'en-GB' }],
+      speak(u: { text: string; pitch: number; rate: number; volume: number }) {
+        mockSpeaking = true;
+        spokenCalls.push({ text: u.text, pitch: u.pitch, rate: u.rate, volume: u.volume });
+      },
+      cancel() {
+        cancelCount++;
+        mockSpeaking = false;
+      },
+    },
+  };
+
+  try {
+    const ctrl = new KeeperVoiceController();
+
+    const first = ctrl.speak('prowl', closeSpatial, activeSettings, 10_000, { seed: 0 });
+    assert.equal(first.spoken, true);
+    assert.ok(first.text && first.text.length > 5);
+    assert.equal(spokenCalls.length, 1);
+
+    // Immediate ambient spam while speaking should be suppressed
+    const spam = ctrl.speak('locked_door', closeSpatial, activeSettings, 10_500);
+    assert.equal(spam.spoken, false);
+    assert.equal(spokenCalls.length, 1);
+
+    // High-priority detection should interrupt ambient prowl speech immediately
+    const spot = ctrl.speak('spotted', closeSpatial, activeSettings, 10_800, { seed: 1 });
+    assert.equal(spot.spoken, true);
+    assert.equal(cancelCount, 1);
+    assert.equal(spokenCalls.length, 2);
+
+    // Under-bed inspection picks bed-specific spoken line
+    const bed = ctrl.speak('inspect_hiding', closeSpatial, activeSettings, 13_000, {
+      underBed: true,
+      seed: 1,
+    });
+    assert.equal(bed.spoken, true);
+    assert.ok(bed.text && /down there|under the bed/i.test(bed.text));
+
+    ctrl.cancel();
+    assert.equal(cancelCount, 3);
+  } finally {
+    if (prevWindow === undefined) {
+      delete (globalThis as Record<string, unknown>).window;
+    } else {
+      (globalThis as Record<string, unknown>).window = prevWindow;
+    }
+    if (prevUtterance === undefined) {
+      delete (globalThis as Record<string, unknown>).SpeechSynthesisUtterance;
+    } else {
+      (globalThis as Record<string, unknown>).SpeechSynthesisUtterance = prevUtterance;
+    }
+  }
+});
+
+test('buildCreepySpeechCadence generates Granny/Grandpa whisper and rasp bursts matched to phrase pauses', async () => {
+  const { buildCreepySpeechCadence, pickKeeperSpeechVoice } = await import('../audio/keeperVoice');
+
+  const pickedElder = pickKeeperSpeechVoice([
+    { name: 'Google US English Female', lang: 'en-US', default: true },
+    { name: 'Microsoft George - English (United Kingdom)', lang: 'en-GB' },
+    { name: 'Grandpa (English (United States))', lang: 'en-US' },
+  ]);
+  assert.ok(pickedElder?.name.includes('Grandpa'));
+
+  const tauntBursts = buildCreepySpeechCadence('taunt_hidden', 'Shhh... I hear you breathing...', 0.59);
+  assert.equal(tauntBursts.length, 5);
+  assert.ok(tauntBursts[0].whisperGain > tauntBursts[0].raspGain, 'taunt_hidden favors airy creepy whisper');
+  assert.ok(tauntBursts[1].startSec - (tauntBursts[0].startSec + tauntBursts[0].durationSec) > 0.25, 'Ellipsis adds eerie dramatic pause');
+
+  const rageBursts = buildCreepySpeechCadence('escape_rage', 'Nobody leaves my house!', 0.82);
+  assert.equal(rageBursts.length, 4);
+  assert.ok(rageBursts[0].raspGain > rageBursts[0].whisperGain, 'escape_rage emphasizes harsh glottal rasp');
+});
+
+

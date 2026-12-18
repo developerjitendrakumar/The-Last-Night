@@ -5,6 +5,7 @@ export interface ProceduralTextureSet {
   woodBump: THREE.CanvasTexture;
   woodNormal: THREE.CanvasTexture;
   woodRoughness: THREE.CanvasTexture;
+  furnitureWoodNormal: THREE.CanvasTexture;
   plasterWall: THREE.CanvasTexture;
   plasterBump: THREE.CanvasTexture;
   plasterNormal: THREE.CanvasTexture;
@@ -48,6 +49,18 @@ export interface ProceduralTextureSet {
   cobweb: THREE.CanvasTexture;
   fogBank: THREE.CanvasTexture;
   lanternHalo: THREE.CanvasTexture;
+  docPaper: THREE.CanvasTexture;
+  sheetMusic: THREE.CanvasTexture;
+  dossierCover: THREE.CanvasTexture;
+  medkitLid: THREE.CanvasTexture;
+  battery12V: THREE.CanvasTexture;
+  alkalineCell: THREE.CanvasTexture;
+  securityBadge: THREE.CanvasTexture;
+  fuelJerrycan: THREE.CanvasTexture;
+  fuelJerrycanNormal: THREE.CanvasTexture;
+  bookSpines: THREE.CanvasTexture;
+  roofSlate: THREE.CanvasTexture;
+  roofSlateNormal: THREE.CanvasTexture;
   dispose: () => void;
 }
 
@@ -285,23 +298,18 @@ export function createProceduralTextureSet(
         wbCtx.stroke();
       }
 
-      // Wood knots
-      if (rand() > 0.42) {
+      // Subtle small wood knots
+      if (rand() > 0.55) {
         const kx = 40 + rand() * (S - 80);
         const ky = y0 + 12 + rand() * (plankH - 24);
-        const kr = 6 + rand() * 8;
-        wCtx.fillStyle = 'rgba(20, 12, 7, 0.72)';
+        const kr = 2.5 + rand() * 3.8;
+        wCtx.fillStyle = 'rgba(20, 12, 7, 0.6)';
         wCtx.beginPath();
-        wCtx.ellipse(kx, ky, kr * 1.8, kr * 0.75, 0, 0, Math.PI * 2);
+        wCtx.ellipse(kx, ky, kr * 1.8, kr * 0.72, 0, 0, Math.PI * 2);
         wCtx.fill();
-        wCtx.strokeStyle = 'rgba(34, 20, 11, 0.45)';
-        wCtx.lineWidth = 1.4;
-        wCtx.beginPath();
-        wCtx.ellipse(kx, ky, kr * 2.5, kr * 1.1, 0, 0, Math.PI * 2);
-        wCtx.stroke();
-        wbCtx.fillStyle = '#404040';
+        wbCtx.fillStyle = '#5c5c5c';
         wbCtx.beginPath();
-        wbCtx.ellipse(kx, ky, kr * 1.5, kr * 0.6, 0, 0, Math.PI * 2);
+        wbCtx.ellipse(kx, ky, kr * 1.4, kr * 0.55, 0, 0, Math.PI * 2);
         wbCtx.fill();
       }
 
@@ -311,25 +319,12 @@ export function createProceduralTextureSet(
       wrCtx.fillStyle = '#f4f4f4';
       wrCtx.fillRect(0, y0, S, 3);
 
-      // Vertical butt joint + antique recessed iron nail heads
+      // Vertical butt joint (clean woodworking seam without distracting oversized nail craters)
       const jointX = Math.floor(((i * 157 + 74) % (S - 64)) + 32);
       wCtx.fillStyle = '#140c08';
-      wCtx.fillRect(jointX, y0, 2.5, plankH);
-      wbCtx.fillStyle = '#202020';
-      wbCtx.fillRect(jointX, y0, 3, plankH);
-
-      for (const nx of [jointX - 9, jointX + 11]) {
-        for (const ny of [y0 + 12, y0 + plankH - 12]) {
-          wCtx.fillStyle = '#1c1816';
-          wCtx.beginPath();
-          wCtx.arc(nx, ny, 2.2, 0, Math.PI * 2);
-          wCtx.fill();
-          wbCtx.fillStyle = '#383838';
-          wbCtx.beginPath();
-          wbCtx.arc(nx, ny, 2.4, 0, Math.PI * 2);
-          wbCtx.fill();
-        }
-      }
+      wCtx.fillRect(jointX, y0, 2, plankH);
+      wbCtx.fillStyle = '#3c3c3c';
+      wbCtx.fillRect(jointX, y0, 2, plankH);
     }
 
     // Aged grime, water-damage stains & foot-traffic specular shine streaks
@@ -419,9 +414,11 @@ export function createProceduralTextureSet(
     pbCtx.fillStyle = '#c8c8c8';
     pbCtx.fillRect(0, 0, S, 22);
 
-    // Lower Dark Oak Wainscoting & Recessed Panels (matches AAA Victorian Mansion Ref 1 & Ref 4)
+    // Lower Dark Oak Wainscoting & Recessed Panels (reset bump cleanly so wallpaper cracks never bleed onto oak!)
     pCtx.fillStyle = '#332217';
     pCtx.fillRect(0, wainsY, S, S - wainsY);
+    pbCtx.fillStyle = '#808080';
+    pbCtx.fillRect(0, wainsY - 8, S, S - wainsY + 8);
     prCtx.fillStyle = '#969696';
     prCtx.fillRect(0, wainsY, S, S - wainsY);
 
@@ -430,7 +427,7 @@ export function createProceduralTextureSet(
     pCtx.fillRect(0, wainsY - 8, S, 12);
     pCtx.fillStyle = '#1b110b';
     pCtx.fillRect(0, wainsY + 4, S, 4);
-    pbCtx.fillStyle = '#d4d4d4';
+    pbCtx.fillStyle = '#c4c4c4';
     pbCtx.fillRect(0, wainsY - 8, S, 12);
 
     // Recessed molded wood panels
@@ -698,33 +695,33 @@ export function createProceduralTextureSet(
     cbrCtx.fillStyle = '#5a5a5a'; // wet puddles in joints
     cbrCtx.fillRect(0, 0, S, S);
 
-    const rows = 12;
-    const cols = 8;
+    const rows = 14;
+    const cols = 9;
     const cw = S / cols;
     const ch = S / rows;
 
     for (let r = 0; r < rows; r++) {
       const off = (r % 2) * (cw * 0.48);
       for (let c = -1; c <= cols; c++) {
-        const x = c * cw + off + 4;
-        const y = r * ch + 4;
-        const v = 54 + Math.floor(rand() * 34);
-        cb2Ctx.fillStyle = `rgb(${v},${v + 4},${v + 9})`;
+        const x = c * cw + off + 3;
+        const y = r * ch + 3;
+        const v = 50 + Math.floor(rand() * 32);
+        cb2Ctx.fillStyle = `rgb(${v},${v + 4},${v + 8})`;
         cb2Ctx.beginPath();
-        cb2Ctx.roundRect(x, y, cw - 8, ch - 8, 9);
+        cb2Ctx.roundRect(x, y, cw - 6, ch - 6, 3);
         cb2Ctx.fill();
 
-        const bv = 165 + Math.floor(rand() * 65);
+        const bv = 142 + Math.floor(rand() * 44);
         cbbCtx.fillStyle = `rgb(${bv},${bv},${bv})`;
         cbbCtx.beginPath();
-        cbbCtx.roundRect(x + 1, y + 1, cw - 10, ch - 10, 8);
+        cbbCtx.roundRect(x + 1, y + 1, cw - 8, ch - 8, 3);
         cbbCtx.fill();
 
-        // Rain-slick glossy stones (low roughness!)
-        const rv = 45 + Math.floor(rand() * 58);
+        // Rain-slick natural granite roughness
+        const rv = 72 + Math.floor(rand() * 68);
         cbrCtx.fillStyle = `rgb(${rv},${rv},${rv})`;
         cbrCtx.beginPath();
-        cbrCtx.roundRect(x + 2, y + 2, cw - 12, ch - 12, 8);
+        cbrCtx.roundRect(x + 2, y + 2, cw - 10, ch - 10, 3);
         cbrCtx.fill();
       }
     }
@@ -1078,33 +1075,376 @@ export function createProceduralTextureSet(
     hlCtx.fillRect(0, 0, 128, 128);
   }
 
+  // =========================================================================
+  // 13. BESPOKE PICKUP PROP & ARCHITECTURAL DETAIL TEXTURES (256px - 512px)
+  // =========================================================================
+  const PS = Math.min(512, S);
+
+  // 13a. Aged Handwritten Parchment Document
+  const [docC, dCtx] = makeCanvas(PS, PS);
+  {
+    const rand = seededRand(1301);
+    dCtx.fillStyle = '#d9ccb2';
+    dCtx.fillRect(0, 0, PS, PS);
+    drawBlotches(dCtx, PS, PS, 18, rand, (a) => `rgba(116, 86, 52, ${a})`, 16, 56, 0.28);
+    // Warm aged margin border
+    const mGrad = dCtx.createRadialGradient(PS * 0.5, PS * 0.5, PS * 0.22, PS * 0.5, PS * 0.5, PS * 0.68);
+    mGrad.addColorStop(0, 'rgba(0,0,0,0)');
+    mGrad.addColorStop(1, 'rgba(54, 36, 20, 0.42)');
+    dCtx.fillStyle = mGrad;
+    dCtx.fillRect(0, 0, PS, PS);
+    // Ruled ledger border & header line
+    dCtx.strokeStyle = 'rgba(78, 52, 32, 0.55)';
+    dCtx.lineWidth = Math.max(1.5, PS / 170);
+    dCtx.strokeRect(PS * 0.08, PS * 0.08, PS * 0.84, PS * 0.84);
+    dCtx.beginPath();
+    dCtx.moveTo(PS * 0.12, PS * 0.2);
+    dCtx.lineTo(PS * 0.88, PS * 0.2);
+    dCtx.stroke();
+    // Cursive ink handwriting lines
+    dCtx.strokeStyle = 'rgba(28, 22, 18, 0.78)';
+    dCtx.lineWidth = Math.max(1.1, PS / 220);
+    for (let row = 0; row < 10; row++) {
+      const y = PS * (0.26 + row * 0.062);
+      const endX = PS * (0.55 + rand() * 0.3);
+      dCtx.beginPath();
+      dCtx.moveTo(PS * 0.13, y);
+      for (let x = PS * 0.15; x < endX; x += PS * 0.045) {
+        dCtx.lineTo(x, y + (rand() - 0.5) * (PS * 0.018));
+      }
+      dCtx.stroke();
+    }
+    // Red ink smudge / estate seal
+    dCtx.strokeStyle = 'rgba(138, 28, 28, 0.72)';
+    dCtx.lineWidth = Math.max(1.5, PS / 160);
+    dCtx.beginPath();
+    dCtx.arc(PS * 0.76, PS * 0.78, PS * 0.075, 0, Math.PI * 2);
+    dCtx.stroke();
+  }
+
+  // 13b. Torn Piano Sheet Music Manuscript
+  const [musicC, mCtx] = makeCanvas(PS, PS);
+  {
+    const rand = seededRand(1302);
+    mCtx.fillStyle = '#ddd2ba';
+    mCtx.fillRect(0, 0, PS, PS);
+    drawBlotches(mCtx, PS, PS, 14, rand, (a) => `rgba(98, 76, 52, ${a})`, 14, 48, 0.26);
+    mCtx.strokeStyle = 'rgba(34, 28, 22, 0.68)';
+    mCtx.lineWidth = Math.max(1, PS / 260);
+    for (let staff = 0; staff < 4; staff++) {
+      const topY = PS * (0.14 + staff * 0.21);
+      for (let l = 0; l < 5; l++) {
+        const ly = topY + l * (PS * 0.022);
+        mCtx.beginPath();
+        mCtx.moveTo(PS * 0.1, ly);
+        mCtx.lineTo(PS * 0.9, ly);
+        mCtx.stroke();
+      }
+      // Musical notes & stems
+      mCtx.fillStyle = 'rgba(22, 18, 16, 0.85)';
+      for (let n = 0; n < 7; n++) {
+        const nx = PS * (0.16 + n * 0.105);
+        const ny = topY + Math.floor(rand() * 5) * (PS * 0.022);
+        mCtx.beginPath();
+        mCtx.ellipse(nx, ny, PS * 0.014, PS * 0.01, -0.35, 0, Math.PI * 2);
+        mCtx.fill();
+        mCtx.fillRect(nx + PS * 0.011, ny - PS * 0.065, Math.max(1.2, PS / 200), PS * 0.065);
+      }
+    }
+    // Red Roman numeral clue scratched across corner
+    mCtx.strokeStyle = 'rgba(148, 28, 28, 0.78)';
+    mCtx.lineWidth = Math.max(2, PS / 120);
+    mCtx.beginPath();
+    mCtx.moveTo(PS * 0.64, PS * 0.84);
+    mCtx.lineTo(PS * 0.72, PS * 0.93);
+    mCtx.moveTo(PS * 0.72, PS * 0.84);
+    mCtx.lineTo(PS * 0.64, PS * 0.93);
+    mCtx.stroke();
+  }
+
+  // 13c. Leather Dossier Cover
+  const [dosC, dsCtx] = makeCanvas(PS, PS);
+  {
+    const rand = seededRand(1303);
+    dsCtx.fillStyle = '#3b1c1a';
+    dsCtx.fillRect(0, 0, PS, PS);
+    drawBlotches(dsCtx, PS, PS, 24, rand, (a) => `rgba(22, 10, 9, ${a})`, 14, 52, 0.38);
+    // Embossed gold border
+    dsCtx.strokeStyle = 'rgba(196, 152, 74, 0.75)';
+    dsCtx.lineWidth = Math.max(2, PS / 120);
+    dsCtx.strokeRect(PS * 0.08, PS * 0.07, PS * 0.84, PS * 0.86);
+    dsCtx.strokeStyle = 'rgba(196, 152, 74, 0.35)';
+    dsCtx.lineWidth = Math.max(1, PS / 240);
+    dsCtx.strokeRect(PS * 0.11, PS * 0.1, PS * 0.78, PS * 0.8);
+    // Gold foil title bars & seal crest
+    dsCtx.fillStyle = 'rgba(202, 162, 82, 0.72)';
+    dsCtx.fillRect(PS * 0.24, PS * 0.24, PS * 0.52, PS * 0.045);
+    dsCtx.fillRect(PS * 0.3, PS * 0.32, PS * 0.4, PS * 0.028);
+    dsCtx.beginPath();
+    dsCtx.arc(PS * 0.5, PS * 0.56, PS * 0.11, 0, Math.PI * 2);
+    dsCtx.strokeStyle = 'rgba(202, 162, 82, 0.78)';
+    dsCtx.lineWidth = Math.max(2, PS / 120);
+    dsCtx.stroke();
+  }
+
+  // 13d. Emergency Medkit Enamel Lid
+  const [medC, mdCtx] = makeCanvas(PS, PS);
+  {
+    const rand = seededRand(1304);
+    mdCtx.fillStyle = '#ddd7ca';
+    mdCtx.fillRect(0, 0, PS, PS);
+    drawBlotches(mdCtx, PS, PS, 16, rand, (a) => `rgba(92, 84, 72, ${a})`, 14, 48, 0.2);
+    // Recessed border groove
+    mdCtx.strokeStyle = 'rgba(98, 92, 82, 0.55)';
+    mdCtx.lineWidth = Math.max(2, PS / 100);
+    mdCtx.strokeRect(PS * 0.06, PS * 0.06, PS * 0.88, PS * 0.88);
+    // Bold crimson First Aid cross
+    mdCtx.fillStyle = '#9f2526';
+    mdCtx.fillRect(PS * 0.42, PS * 0.22, PS * 0.16, PS * 0.5);
+    mdCtx.fillRect(PS * 0.25, PS * 0.39, PS * 0.5, PS * 0.16);
+    // Crisp dark stencil stripe
+    mdCtx.fillStyle = '#2a2c30';
+    mdCtx.fillRect(PS * 0.24, PS * 0.8, PS * 0.52, PS * 0.045);
+  }
+
+  // 13e. 12V Automotive Battery Label
+  const [batC, btCtx] = makeCanvas(PS, PS);
+  {
+    btCtx.fillStyle = '#22262e';
+    btCtx.fillRect(0, 0, PS, PS);
+    // Molded ribbed vertical fins at sides
+    btCtx.fillStyle = '#171a20';
+    for (let x = PS * 0.06; x < PS * 0.94; x += PS * 0.08) {
+      btCtx.fillRect(x, 0, PS * 0.025, PS);
+    }
+    // Center warning sticker
+    btCtx.fillStyle = '#d4a63e';
+    btCtx.fillRect(PS * 0.14, PS * 0.2, PS * 0.72, PS * 0.56);
+    btCtx.fillStyle = '#191b1f';
+    btCtx.fillRect(PS * 0.18, PS * 0.24, PS * 0.64, PS * 0.16);
+    // Bold "12V" indicator & lightning bolt
+    btCtx.fillStyle = '#d4a63e';
+    btCtx.font = `bold ${Math.round(PS * 0.12)}px monospace`;
+    btCtx.textAlign = 'center';
+    btCtx.textBaseline = 'middle';
+    btCtx.fillText('12V · HEAVY', PS * 0.5, PS * 0.32);
+    btCtx.fillStyle = '#9e2626';
+    btCtx.fillRect(PS * 0.18, PS * 0.44, PS * 0.64, PS * 0.08);
+    // Lightning bolt silhouette
+    btCtx.fillStyle = '#191b1f';
+    btCtx.beginPath();
+    btCtx.moveTo(PS * 0.53, PS * 0.54);
+    btCtx.lineTo(PS * 0.43, PS * 0.65);
+    btCtx.lineTo(PS * 0.5, PS * 0.65);
+    btCtx.lineTo(PS * 0.46, PS * 0.74);
+    btCtx.lineTo(PS * 0.58, PS * 0.62);
+    btCtx.lineTo(PS * 0.5, PS * 0.62);
+    btCtx.closePath();
+    btCtx.fill();
+  }
+
+  // 13f. Alkaline Lantern Battery Wrapper
+  const [alkC, alCtx] = makeCanvas(PS, PS);
+  {
+    alCtx.fillStyle = '#1e4a35';
+    alCtx.fillRect(0, 0, PS, PS);
+    // Burnished brass/copper upper sleeve band
+    const capGrad = alCtx.createLinearGradient(0, 0, 0, PS * 0.3);
+    capGrad.addColorStop(0, '#c6923f');
+    capGrad.addColorStop(1, '#82561c');
+    alCtx.fillStyle = capGrad;
+    alCtx.fillRect(0, 0, PS, PS * 0.28);
+    // Horizontal accent stripe
+    alCtx.fillStyle = '#e2be6e';
+    alCtx.fillRect(0, PS * 0.28, PS, PS * 0.045);
+    // Lightning bolt badge
+    alCtx.fillStyle = '#e9c770';
+    alCtx.beginPath();
+    alCtx.moveTo(PS * 0.56, PS * 0.4);
+    alCtx.lineTo(PS * 0.4, PS * 0.58);
+    alCtx.lineTo(PS * 0.5, PS * 0.58);
+    alCtx.lineTo(PS * 0.44, PS * 0.78);
+    alCtx.lineTo(PS * 0.62, PS * 0.55);
+    alCtx.lineTo(PS * 0.52, PS * 0.55);
+    alCtx.closePath();
+    alCtx.fill();
+  }
+
+  // 13g. Security Access Card Face
+  const [secC, scCtx] = makeCanvas(PS, PS);
+  {
+    const cardGrad = scCtx.createLinearGradient(0, 0, PS, PS);
+    cardGrad.addColorStop(0, '#182b44');
+    cardGrad.addColorStop(0.5, '#25446b');
+    cardGrad.addColorStop(1, '#122033');
+    scCtx.fillStyle = cardGrad;
+    scCtx.fillRect(0, 0, PS, PS);
+    // Gloss magnetic stripe along top
+    scCtx.fillStyle = '#0c1018';
+    scCtx.fillRect(0, PS * 0.14, PS, PS * 0.14);
+    // Gold EMV chip contacts
+    scCtx.fillStyle = '#d9b15c';
+    scCtx.fillRect(PS * 0.12, PS * 0.42, PS * 0.18, PS * 0.18);
+    scCtx.strokeStyle = '#6c5018';
+    scCtx.lineWidth = Math.max(1.2, PS / 180);
+    scCtx.strokeRect(PS * 0.15, PS * 0.45, PS * 0.12, PS * 0.12);
+    // Crisp clearance bars & keycard photo box
+    scCtx.fillStyle = '#89b7df';
+    scCtx.fillRect(PS * 0.36, PS * 0.44, PS * 0.52, PS * 0.045);
+    scCtx.fillStyle = 'rgba(214, 232, 248, 0.58)';
+    scCtx.fillRect(PS * 0.36, PS * 0.53, PS * 0.38, PS * 0.032);
+    scCtx.fillRect(PS * 0.36, PS * 0.6, PS * 0.28, PS * 0.028);
+    // Subtle red security strip at bottom
+    scCtx.fillStyle = '#9e2a2b';
+    scCtx.fillRect(0, PS * 0.84, PS, PS * 0.07);
+  }
+
+  // 13h. Stamped Crimson Steel Fuel Jerrycan (+ Sobel Normal Map for Embossed X-Rib)
+  const [fuelC, flCtx] = makeCanvas(PS, PS);
+  const [fuelBC, flbCtx] = makeCanvas(PS, PS);
+  {
+    const rand = seededRand(1308);
+    flCtx.fillStyle = '#912223';
+    flCtx.fillRect(0, 0, PS, PS);
+    flbCtx.fillStyle = '#808080';
+    flbCtx.fillRect(0, 0, PS, PS);
+
+    // Chipped paint edge wear & oil smudges
+    drawBlotches(flCtx, PS, PS, 22, rand, (a) => `rgba(34, 14, 12, ${a})`, 14, 54, 0.36);
+
+    // Embossed X strengthening crease inside recessed oval
+    flCtx.strokeStyle = 'rgba(54, 10, 10, 0.65)';
+    flCtx.lineWidth = PS * 0.055;
+    flCtx.lineCap = 'round';
+    flCtx.beginPath();
+    flCtx.moveTo(PS * 0.2, PS * 0.24);
+    flCtx.lineTo(PS * 0.8, PS * 0.76);
+    flCtx.moveTo(PS * 0.8, PS * 0.24);
+    flCtx.lineTo(PS * 0.2, PS * 0.76);
+    flCtx.stroke();
+
+    flbCtx.strokeStyle = '#dcdcdc';
+    flbCtx.lineWidth = PS * 0.06;
+    flbCtx.lineCap = 'round';
+    flbCtx.beginPath();
+    flbCtx.moveTo(PS * 0.2, PS * 0.24);
+    flbCtx.lineTo(PS * 0.8, PS * 0.76);
+    flbCtx.moveTo(PS * 0.8, PS * 0.24);
+    flbCtx.lineTo(PS * 0.2, PS * 0.76);
+    flbCtx.stroke();
+
+    // Yellow hazard band
+    flCtx.fillStyle = 'rgba(218, 174, 58, 0.88)';
+    flCtx.fillRect(PS * 0.14, PS * 0.8, PS * 0.72, PS * 0.08);
+  }
+
+  // 13i. Multi-Volume Antique Book Spines Row
+  const [booksC, bkCtx] = makeCanvas(PS, PS);
+  {
+    const rand = seededRand(1309);
+    bkCtx.fillStyle = '#140e0a';
+    bkCtx.fillRect(0, 0, PS, PS);
+    const palette = ['#4d1d1c', '#20362a', '#242b3c', '#583b22', '#3c2531', '#2c221b', '#694b28'];
+    let bx = 0;
+    let idx = 0;
+    while (bx < PS - 4) {
+      const bw = Math.max(10, Math.floor(PS * (0.065 + rand() * 0.055)));
+      const bh = Math.floor(PS * (0.76 + rand() * 0.22));
+      const topY = PS - bh;
+      const col = palette[(idx + Math.floor(rand() * 3)) % palette.length];
+      bkCtx.fillStyle = col;
+      bkCtx.fillRect(bx + 1, topY, bw - 2, bh);
+      // Spine highlight edge + recessed crack
+      bkCtx.fillStyle = 'rgba(255, 240, 210, 0.12)';
+      bkCtx.fillRect(bx + 2, topY + 2, Math.max(2, bw * 0.2), bh - 4);
+      bkCtx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+      bkCtx.fillRect(bx + bw - 2, topY, 2, bh);
+      // Gold-leaf spine bands
+      bkCtx.fillStyle = 'rgba(198, 158, 76, 0.65)';
+      bkCtx.fillRect(bx + 2, topY + bh * 0.16, bw - 4, Math.max(2, PS * 0.016));
+      bkCtx.fillRect(bx + 2, topY + bh * 0.78, bw - 4, Math.max(2, PS * 0.016));
+      bx += bw;
+      idx++;
+    }
+  }
+
+  // 13j. Wet Gothic Slate Roof Shingles (+ Sobel Normal Map)
+  const [slateC, slCtx] = makeCanvas(PS, PS);
+  const [slateBC, slbCtx] = makeCanvas(PS, PS);
+  {
+    const rand = seededRand(1310);
+    slCtx.fillStyle = '#141820';
+    slCtx.fillRect(0, 0, PS, PS);
+    slbCtx.fillStyle = '#2c2c2c';
+    slbCtx.fillRect(0, 0, PS, PS);
+    const rows = 10;
+    const cols = 10;
+    const sw = PS / cols;
+    const sh = PS / rows;
+    for (let r = 0; r < rows; r++) {
+      const off = (r % 2) * (sw * 0.5);
+      for (let c = -1; c <= cols; c++) {
+        const sx = c * sw + off;
+        const sy = r * sh;
+        const v = 26 + Math.floor(rand() * 20);
+        slCtx.fillStyle = `rgb(${v},${v + 4},${v + 10})`;
+        slCtx.fillRect(sx + 1.5, sy + 1.5, sw - 3, sh - 3);
+        slCtx.fillStyle = 'rgba(160, 185, 215, 0.08)';
+        slCtx.fillRect(sx + 2, sy + sh - 5, sw - 4, 2.5);
+        const bv = 135 + Math.floor(rand() * 75);
+        slbCtx.fillStyle = `rgb(${bv},${bv},${bv})`;
+        slbCtx.fillRect(sx + 1.5, sy + 1.5, sw - 3, sh - 3);
+      }
+    }
+  }
+
+  // 13k. Fine Seam-Free Furniture Hardwood Grain Heightmap -> Normal Map
+  const [furnWoodBC, fwCtx] = makeCanvas(PS, PS);
+  {
+    const rand = seededRand(1311);
+    fwCtx.fillStyle = '#808080';
+    fwCtx.fillRect(0, 0, PS, PS);
+    for (let i = 0; i < 120; i++) {
+      const y = rand() * PS;
+      const dark = rand() > 0.4;
+      fwCtx.strokeStyle = dark ? 'rgba(92,92,92,0.34)' : 'rgba(164,164,164,0.28)';
+      fwCtx.lineWidth = 0.8 + rand() * 1.4;
+      fwCtx.beginPath();
+      fwCtx.moveTo(0, y);
+      const wave = (rand() - 0.5) * 8;
+      fwCtx.bezierCurveTo(PS * 0.33, y + wave, PS * 0.66, y - wave, PS, y);
+      fwCtx.stroke();
+    }
+  }
+
   return {
     woodFloor: reg(configureTexture(woodC, 3, 3, true, maxAnisotropy)),
     woodBump: reg(configureTexture(woodBC, 3, 3, false, maxAnisotropy)),
-    woodNormal: reg(configureTexture(heightCanvasToNormalCanvas(woodBC, 2.2), 3, 3, false, maxAnisotropy)),
+    woodNormal: reg(configureTexture(heightCanvasToNormalCanvas(woodBC, 1.9), 3, 3, false, maxAnisotropy)),
     woodRoughness: reg(configureTexture(woodRC, 3, 3, false, maxAnisotropy)),
+    furnitureWoodNormal: reg(configureTexture(heightCanvasToNormalCanvas(fwCtx.canvas, 1.5), 2, 2, false, maxAnisotropy)),
     plasterWall: reg(configureTexture(plasterC, 2, 1, true, maxAnisotropy)),
     plasterBump: reg(configureTexture(plasterBC, 2, 1, false, maxAnisotropy)),
-    plasterNormal: reg(configureTexture(heightCanvasToNormalCanvas(plasterBC, 2.0), 2, 1, false, maxAnisotropy)),
+    plasterNormal: reg(configureTexture(heightCanvasToNormalCanvas(plasterBC, 1.35), 2, 1, false, maxAnisotropy)),
     plasterRoughness: reg(configureTexture(plasterRC, 2, 1, false, maxAnisotropy)),
     brickWall: reg(configureTexture(brickC, 3, 2, true, maxAnisotropy)),
     brickBump: reg(configureTexture(brickBC, 3, 2, false, maxAnisotropy)),
-    brickNormal: reg(configureTexture(heightCanvasToNormalCanvas(brickBC, 2.8), 3, 2, false, maxAnisotropy)),
+    brickNormal: reg(configureTexture(heightCanvasToNormalCanvas(brickBC, 2.4), 3, 2, false, maxAnisotropy)),
     brickRoughness: reg(configureTexture(brickRC, 3, 2, false, maxAnisotropy)),
     concrete: reg(configureTexture(concC, 3, 3, true, maxAnisotropy)),
     concreteBump: reg(configureTexture(concBC, 3, 3, false, maxAnisotropy)),
-    concreteNormal: reg(configureTexture(heightCanvasToNormalCanvas(concBC, 2.5), 3, 3, false, maxAnisotropy)),
+    concreteNormal: reg(configureTexture(heightCanvasToNormalCanvas(concBC, 2.0), 3, 3, false, maxAnisotropy)),
     concreteRoughness: reg(configureTexture(concRC, 3, 3, false, maxAnisotropy)),
     carpet: reg(configureTexture(carpC, 2, 2, true, maxAnisotropy)),
     carpetBump: reg(configureTexture(carpBC, 2, 2, false, maxAnisotropy)),
-    carpetNormal: reg(configureTexture(heightCanvasToNormalCanvas(carpBC, 1.6), 2, 2, false, maxAnisotropy)),
+    carpetNormal: reg(configureTexture(heightCanvasToNormalCanvas(carpBC, 1.5), 2, 2, false, maxAnisotropy)),
     tile: reg(configureTexture(tileC, 3, 3, true, maxAnisotropy)),
     tileBump: reg(configureTexture(tileBC, 3, 3, false, maxAnisotropy)),
-    tileNormal: reg(configureTexture(heightCanvasToNormalCanvas(tileBC, 2.2), 3, 3, false, maxAnisotropy)),
+    tileNormal: reg(configureTexture(heightCanvasToNormalCanvas(tileBC, 2.0), 3, 3, false, maxAnisotropy)),
     tileRoughness: reg(configureTexture(tileRC, 3, 3, false, maxAnisotropy)),
     cobblestone: reg(configureTexture(cobC, 6, 6, true, maxAnisotropy)),
     cobblestoneBump: reg(configureTexture(cobBC, 6, 6, false, maxAnisotropy)),
-    cobblestoneNormal: reg(configureTexture(heightCanvasToNormalCanvas(cobBC, 3.0), 6, 6, false, maxAnisotropy)),
+    cobblestoneNormal: reg(configureTexture(heightCanvasToNormalCanvas(cobBC, 1.65), 6, 6, false, maxAnisotropy)),
     cobblestoneRoughness: reg(configureTexture(cobRC, 6, 6, false, maxAnisotropy)),
     grassSoil: reg(configureTexture(grassC, 14, 14, true, maxAnisotropy)),
     rustedMetal: reg(configureTexture(rustC, 2, 2, true, maxAnisotropy)),
@@ -1126,6 +1466,18 @@ export function createProceduralTextureSet(
     cobweb: reg(configureTexture(webC, 1, 1, true, 1, true)),
     fogBank: reg(configureTexture(fogC, 1, 1, true, 1, true)),
     lanternHalo: reg(configureTexture(haloC, 1, 1, true, 1, true)),
+    docPaper: reg(configureTexture(docC, 1, 1, true, maxAnisotropy, true)),
+    sheetMusic: reg(configureTexture(musicC, 1, 1, true, maxAnisotropy, true)),
+    dossierCover: reg(configureTexture(dosC, 1, 1, true, maxAnisotropy, true)),
+    medkitLid: reg(configureTexture(medC, 1, 1, true, maxAnisotropy, true)),
+    battery12V: reg(configureTexture(batC, 1, 1, true, maxAnisotropy, true)),
+    alkalineCell: reg(configureTexture(alkC, 1, 1, true, maxAnisotropy, true)),
+    securityBadge: reg(configureTexture(secC, 1, 1, true, maxAnisotropy, true)),
+    fuelJerrycan: reg(configureTexture(fuelC, 1, 1, true, maxAnisotropy, true)),
+    fuelJerrycanNormal: reg(configureTexture(heightCanvasToNormalCanvas(fuelBC, 2.6), 1, 1, false, maxAnisotropy, true)),
+    bookSpines: reg(configureTexture(booksC, 1, 1, true, maxAnisotropy)),
+    roofSlate: reg(configureTexture(slateC, 10, 6, true, maxAnisotropy)),
+    roofSlateNormal: reg(configureTexture(heightCanvasToNormalCanvas(slateBC, 2.5), 10, 6, false, maxAnisotropy)),
     dispose: () => {
       for (const t of all) t.dispose();
     },

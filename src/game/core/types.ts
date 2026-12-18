@@ -2,7 +2,7 @@ export type Difficulty = 'easy' | 'normal' | 'hard' | 'nightmare';
 
 export type QualityLevel = 'low' | 'medium' | 'high' | 'ultra';
 
-export type GameScreen = 'title' | 'playing' | 'paused' | 'gameover' | 'victory';
+export type GameScreen = 'title' | 'cutscene' | 'playing' | 'paused' | 'gameover' | 'victory';
 
 export type FloorId = 'basement' | 'ground' | 'upper' | 'attic' | 'outdoor';
 
@@ -46,6 +46,7 @@ export type KeeperAnimAction =
   | 'attack_windup'
   | 'attack_strike'
   | 'attack_recover'
+  | 'angry'
   | 'stunned';
 
 export type KeeperAudioCueKind =
@@ -54,7 +55,9 @@ export type KeeperAudioCueKind =
   | 'keyring_jangle'
   | 'heavy_exhale'
   | 'knife_scrape'
-  | 'distant_thud';
+  | 'distant_thud'
+  | 'taunt_mutter'
+  | 'frustrated_snarl';
 
 export interface Vec3 {
   x: number;
@@ -190,6 +193,7 @@ export interface GameSettings {
   quality: QualityLevel;
   mobileButtonScale: number;
   muted: boolean;
+  storyMode: boolean;
 }
 
 export interface PuzzleState {

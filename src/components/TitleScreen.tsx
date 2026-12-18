@@ -13,6 +13,8 @@ const DIFFICULTIES: Difficulty[] = ['easy', 'normal', 'hard', 'nightmare'];
 export const TitleScreen: React.FC<TitleScreenProps> = ({ onNewGame, onContinue }) => {
   const difficulty = useGameStore((s) => s.difficulty);
   const setDifficulty = useGameStore((s) => s.setDifficulty);
+  const storyMode = useGameStore((s) => s.settings.storyMode);
+  const updateSettings = useGameStore((s) => s.updateSettings);
   const hasSave = useGameStore((s) => s.hasSave);
   const campaignMeta = useGameStore((s) => s.campaignMeta);
   const isMobileTouch = useGameStore((s) => s.isMobileTouch);
@@ -140,6 +142,29 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({ onNewGame, onContinue 
               <p className="mt-2 [@media(max-height:500px)]:mt-1 text-xs text-[#9a9387] leading-relaxed">{activeCfg.subtitle}</p>
             </div>
 
+            {/* Story Mode Selector (Enabled by default across all difficulties) */}
+            <div className="flex items-center justify-between gap-3 px-3 py-2 [@media(max-height:500px)]:py-1 bg-[#11141b]/90 border border-white/10">
+              <div>
+                <div className="text-xs font-medium text-[#ede5d8]">Story Mode</div>
+                <div className="text-[11px] text-[#8f887d]">
+                  Animated arrival prologue &amp; escape finale ({activeCfg.label})
+                </div>
+              </div>
+              <button
+                type="button"
+                data-testid="story-mode-toggle"
+                aria-pressed={storyMode}
+                onClick={() => updateSettings({ storyMode: !storyMode })}
+                className={`px-3 py-1 text-xs font-medium uppercase tracking-wider transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  storyMode
+                    ? 'bg-[#2a231c] text-[#f0dec2] border border-[#c98a3c]/70'
+                    : 'bg-[#161922] text-[#9a9387] border border-white/15 hover:text-[#ede5d8]'
+                }`}
+              >
+                {storyMode ? 'On' : 'Off'}
+              </button>
+            </div>
+
             {/* Secondary Menu Links */}
             <div className="flex items-center gap-6 pt-3 [@media(max-height:500px)]:pt-1.5 border-t border-white/10 text-sm [@media(max-height:500px)]:text-xs text-[#c4bcb0]">
               <button
@@ -260,6 +285,10 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({ onNewGame, onContinue 
             </div>
             <div className="space-y-3 mt-4 text-sm text-[#c8c0b4]">
               <p className="font-display text-[#c98a3c] tracking-wider">THE LAST NIGHT — Browser Edition</p>
+              <div className="py-2.5 px-3 bg-[#0c0e14] border border-white/10">
+                <div className="text-[11px] uppercase tracking-[0.18em] text-[#8f887d]">Created By</div>
+                <div className="font-display text-base text-[#ede5d8] tracking-wide mt-0.5">Priyanshu Shaurya</div>
+              </div>
               <p>Original 3D survival horror architecture, multi-floor mansion level design, Keeper AI state machine, and procedural Web Audio soundscape.</p>
               <p className="text-xs text-[#8f887d]">Built with Three.js, React, TypeScript, and WebGL 2.</p>
             </div>

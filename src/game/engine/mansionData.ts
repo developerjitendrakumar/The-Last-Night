@@ -969,13 +969,14 @@ export function buildMansionBlueprint(): MansionBlueprint {
     { id: 'g_mainbed', floor: 'ground', roomId: 'main_bedroom', x: -6.0, y: 0, z: 7.0, neighbors: ['g_guest', 'g_bath', 'g_hall_s'] },
     { id: 'g_bath', floor: 'ground', roomId: 'ground_bathroom', x: -6.0, y: 0, z: 11.4, neighbors: ['g_mainbed'] },
     { id: 'g_hall_s', floor: 'ground', roomId: 'entrance_hall', x: 0, y: 0, z: 7.0, neighbors: ['g_mainbed', 'g_hall_n', 'g_storage', 'o_courtyard'], isPatrolPoint: true },
-    { id: 'g_hall_n', floor: 'ground', roomId: 'entrance_hall', x: 0, y: 0, z: 1.0, neighbors: ['g_hall_s', 'g_living', 'g_library', 'g_stair_mid', 'g_stair_aisle_e'], isPatrolPoint: true },
+    { id: 'g_hall_n', floor: 'ground', roomId: 'entrance_hall', x: 0, y: 0, z: 1.0, neighbors: ['g_hall_s', 'g_living', 'g_library', 'g_stair_mid', 'g_stair_aisle_e', 'g_stair_aisle_w'], isPatrolPoint: true },
     { id: 'g_stair_aisle_e', floor: 'ground', roomId: 'grand_staircase', x: 2.9, y: 0, z: -2.4, neighbors: ['g_hall_n', 'g_dining_s'] },
+    { id: 'g_stair_aisle_w', floor: 'ground', roomId: 'grand_staircase', x: -2.9, y: 0, z: -2.4, neighbors: ['g_hall_n', 'g_dining_sw'] },
     { id: 'g_living', floor: 'ground', roomId: 'living_room', x: -9.8, y: 0, z: 1.0, neighbors: ['g_hall_n', 'g_kitchen'], isPatrolPoint: true },
     { id: 'g_kitchen', floor: 'ground', roomId: 'main_kitchen', x: -10.0, y: 0, z: -4.2, neighbors: ['g_living', 'g_pantry'], isPatrolPoint: true },
     { id: 'g_pantry', floor: 'ground', roomId: 'pantry', x: -10.0, y: 0, z: -10.0, neighbors: ['g_kitchen', 'g_dining_w'] },
     { id: 'g_dining_w', floor: 'ground', roomId: 'dining_room', x: -2.4, y: 0, z: -10.0, neighbors: ['g_pantry', 'g_dining_sw'] },
-    { id: 'g_dining_sw', floor: 'ground', roomId: 'dining_room', x: -2.2, y: 0, z: -6.7, neighbors: ['g_dining_w', 'g_dining_s'] },
+    { id: 'g_dining_sw', floor: 'ground', roomId: 'dining_room', x: -2.2, y: 0, z: -6.7, neighbors: ['g_dining_w', 'g_dining_s', 'g_stair_aisle_w'] },
     { id: 'g_dining_s', floor: 'ground', roomId: 'dining_room', x: 2.1, y: 0, z: -6.7, neighbors: ['g_dining_sw', 'g_dining', 'g_stair_aisle_e'] },
     { id: 'g_dining', floor: 'ground', roomId: 'dining_room', x: 2.1, y: 0, z: -9.8, neighbors: ['g_dining_s'], isPatrolPoint: true },
     { id: 'g_library', floor: 'ground', roomId: 'library', x: 10.0, y: 0, z: 0.5, neighbors: ['g_hall_n', 'g_study'], isPatrolPoint: true },
@@ -1081,7 +1082,7 @@ export function buildMansionBlueprint(): MansionBlueprint {
     // Outdoor moonlight lanterns
     { pos: { x: -2.6, y: 2.8, z: 14.8 }, floor: 'outdoor', color: 0xffb057 },
     { pos: { x: 2.6, y: 2.8, z: 14.8 }, floor: 'outdoor', color: 0xffb057 },
-    { pos: { x: 0, y: 3.1, z: 30.8 }, floor: 'outdoor', color: 0x8db4d9 },
+    { pos: { x: -2.9, y: 3.1, z: 30.8 }, floor: 'outdoor', color: 0x8db4d9 },
     { pos: { x: 22.0, y: 3.1, z: -8.5 }, floor: 'outdoor', color: 0xd9e4c8 }, // Garage carport shop light
     { pos: { x: -21.5, y: 2.6, z: 15.0 }, floor: 'outdoor', color: 0x9bb8d6 }, // Garden path lantern
   ];

@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { CutsceneOverlay } from './components/CutsceneOverlay';
 import { GameHUD } from './components/GameHUD';
 import { InventoryModal } from './components/InventoryModal';
 import { MobileControls } from './components/MobileControls';
@@ -37,11 +38,14 @@ export default function App() {
         diffParam === 'easy' || diffParam === 'normal' || diffParam === 'hard' || diffParam === 'nightmare'
           ? diffParam
           : useGameStore.getState().difficulty;
-      engine.startNewGame(startDiff, false);
+      const storyParam = params.get('story');
+      engine.startNewGame(startDiff, false, storyParam === 'intro');
       const inspectKeeper = params.get('keeper');
       const inspectRoom = params.get('room');
       const showcaseMode = params.get('showcase');
-      if (showcaseMode) {
+      if (storyParam && storyParam !== 'intro') {
+        engine.positionStoryShowcase(storyParam);
+      } else if (showcaseMode) {
         engine.positionGameplayShowcase(showcaseMode);
       } else if (inspectKeeper) {
         engine.positionKeeperShowcase(inspectKeeper);
@@ -97,6 +101,11 @@ export default function App() {
           onNewGame={(d) => engineRef.current?.startNewGame(d)}
           onContinue={() => engineRef.current?.continueSavedGame()}
         />
+      )}
+
+      {/* Animated Intro & Ending Story Cutscene Overlay */}
+      {screen === 'cutscene' && (
+        <CutsceneOverlay onSkip={() => engineRef.current?.skipCutscene()} />
       )}
 
       {/* Active Gameplay HUD & Mobile Controls */}
@@ -158,7 +167,7 @@ export default function App() {
       {screen === 'paused' && (
         <PauseModal
           onResume={() => engineRef.current?.resumeGame()}
-          onRestart={() => engineRef.current?.startNewGame(difficulty)}
+          onRestart={() => engineRef.current?.startNewGame(difficulty, true, false)}
           onMainMenu={() => engineRef.current?.returnToTitle()}
         />
       )}

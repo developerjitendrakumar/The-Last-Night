@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { KeeperAI, type KeeperUpdateInput } from '../ai/keeperAI';
-import { DIFFICULTY_CONFIGS } from '../core/constants';
+import { DIFFICULTY_CONFIGS, PLAYER_CONFIG } from '../core/constants';
 import type { Difficulty, Vec3 } from '../core/types';
 import { FLOOR_LEVELS, buildMansionBlueprint } from '../engine/mansionData';
 import { NavGraph } from '../navigation/navGraph';
@@ -476,8 +476,52 @@ test('Keeper STUNNED -> SEARCH recovery and full 4-tier difficulty scaling', () 
     assert.ok(hi.keeperHearingMultiplier > lo.keeperHearingMultiplier, `${order[i + 1]} hearing > ${order[i]}`);
     assert.ok(hi.keeperHidingCheckChance > lo.keeperHidingCheckChance, `${order[i + 1]} hidingCheck > ${order[i]}`);
     assert.ok(hi.keeperDoorOpenTime < lo.keeperDoorOpenTime, `${order[i + 1]} opens doors faster than ${order[i]}`);
+    assert.ok(hi.batteryDrainRate > lo.batteryDrainRate, `${order[i + 1]} drains battery faster than ${order[i]}`);
+    assert.ok(hi.staminaDrainRate > lo.staminaDrainRate, `${order[i + 1]} drains stamina faster than ${order[i]}`);
     assert.ok(hi.maxAttempts <= lo.maxAttempts, `${order[i + 1]} attempts <= ${order[i]}`);
   }
+
+  assert.ok(
+    DIFFICULTY_CONFIGS.easy.keeperChaseSpeed < PLAYER_CONFIG.walkSpeed,
+    'Easy mode Keeper chase must stay slower than player walk speed'
+  );
+  assert.ok(
+    DIFFICULTY_CONFIGS.nightmare.keeperChaseSpeed >= PLAYER_CONFIG.sprintSpeed - 0.2,
+    'Nightmare mode Keeper chase must push near player sprint speed'
+  );
+
+  // Practical behavioral gap: 13m clear hallway sight + 9.5m moderate noise
+  const easyKeeper = new KeeperAI(graph, 'easy', { x: 0, y: 0, z: -4.0 }, 99);
+  easyKeeper.yaw = 0;
+  const nightmareKeeper = new KeeperAI(graph, 'nightmare', { x: 0, y: 0, z: -4.0 }, 99);
+  nightmareKeeper.yaw = 0;
+
+  // Noise at intensity 10m from 9.5m away: Easy (0.55x => 5.5m) misses it; Nightmare (1.78x => 17.8m) hears it
+  const noiseCtx = {
+    colliders: bp.colliders,
+    openDoorIds: new Set<string>(),
+    unlockedDoorIds: new Set<string>(),
+    doors: bp.doors,
+    rooms: bp.rooms,
+  };
+  const easyHeard = easyKeeper.hearNoise({ x: 0, y: 0, z: 5.5, intensity: 10.0, source: 'sprint', timestamp: 1 }, noiseCtx);
+  const nmHeard = nightmareKeeper.hearNoise({ x: 0, y: 0, z: 5.5, intensity: 10.0, source: 'sprint', timestamp: 1 }, noiseCtx);
+  assert.equal(easyHeard, false, 'Easy Keeper should ignore distant moderate noise');
+  assert.equal(nmHeard, true, 'Nightmare Keeper should hear distant moderate noise');
+  assert.equal(easyKeeper.state, 'PATROL', 'Easy Keeper remains in PATROL');
+  assert.equal(nightmareKeeper.state, 'INVESTIGATE', 'Nightmare Keeper investigates distant noise');
+
+  // Vision check at 13m in clear corridor: Easy (9.5m max) stays in PATROL, Nightmare (21.5m max) detects rapidly
+  const easySight = new KeeperAI(graph, 'easy', { x: 0, y: 0, z: -4.0 }, 77);
+  easySight.yaw = 0;
+  const nmSight = new KeeperAI(graph, 'nightmare', { x: 0, y: 0, z: -4.0 }, 77);
+  nmSight.yaw = 0;
+  for (let i = 0; i < 12; i++) {
+    easySight.update(makeInput(bp, { dt: 0.05, playerPos: { x: 0, y: 0, z: 9.0 } }));
+    nmSight.update(makeInput(bp, { dt: 0.05, playerPos: { x: 0, y: 0, z: 9.0 } }));
+  }
+  assert.equal(easySight.state, 'PATROL', 'Easy Keeper should not spot player from 13m');
+  assert.equal(nmSight.state, 'CHASE', 'Nightmare Keeper should spot and chase player down a 13m corridor');
 });
 
 test('Keeper extended attack range triggers at ~2.5m and lunges cleanly, but never hits through closed doors', () => {
@@ -712,4 +756,155 @@ test('Keeper dynamically inspects hiding spots during patrol & respects room hea
   }
   assert.equal(checkedLockedSpot, false, 'Keeper must never target a hiding spot sealed behind a locked door');
 });
+
+test('Keeper emits prowling cues and frustrated_snarl when player is hidden and Keeper fails to find them', () => {
+  const bp = buildMansionBlueprint();
+  const graph = new NavGraph(bp.navNodes);
+  const hidingSpot = bp.hidingSpots.find((s) => s.id === 'hide_guest_wardrobe');
+  assert.ok(hidingSpot);
+
+  // Place Keeper on Easy in Guest Bedroom corridor area after hearing a noise in Dining Room (far from Guest wardrobe)
+  const openDoors = new Set<string>(bp.doors.filter((d) => !d.locked).map((d) => d.id));
+  openDoors.add('door_guest_bedroom');
+  const unlockedDoors = new Set<string>(bp.doors.map((d) => d.id));
+
+  const keeper = new KeeperAI(graph, 'easy', { x: -7.5, y: 0, z: 7.2 }, 555);
+  // Trigger a search around Main Bedroom / Guest Bedroom edge while player hides safely inside Guest Wardrobe
+  keeper.hearNoise(
+    { x: -6.0, y: 0, z: 7.2, intensity: 14, source: 'drop', timestamp: 1 },
+    { colliders: bp.colliders, openDoorIds: openDoors, unlockedDoorIds: unlockedDoors, doors: bp.doors, rooms: bp.rooms }
+  );
+
+  let sawProwlingNearHidden = false;
+  let sawFailedSearchGaveUp = false;
+  let sawFrustratedSnarl = false;
+  const emittedCues: string[] = [];
+
+  for (let i = 0; i < 420; i++) {
+    const ev = keeper.update(
+      makeInput(bp, {
+        dt: 0.05,
+        playerPos: hidingSpot.position,
+        playerHidingSpotId: hidingSpot.id,
+        openDoorIds: openDoors,
+        unlockedDoorIds: unlockedDoors,
+      })
+    );
+    if (ev.prowlingNearHiddenPlayer) sawProwlingNearHidden = true;
+    if (ev.failedSearchGaveUp) sawFailedSearchGaveUp = true;
+    if (ev.audioCue) {
+      emittedCues.push(ev.audioCue);
+      if (ev.audioCue === 'frustrated_snarl') sawFrustratedSnarl = true;
+    }
+    if (ev.attackedPlayer) break;
+    if (sawFailedSearchGaveUp && sawFrustratedSnarl) break;
+  }
+
+  assert.equal(sawProwlingNearHidden, true, 'Keeper should recognize prowling near a hidden player');
+  assert.equal(
+    sawFailedSearchGaveUp,
+    true,
+    'Keeper should emit failedSearchGaveUp when search/inspection fails to locate hidden player'
+  );
+  assert.equal(
+    sawFrustratedSnarl,
+    true,
+    `Expected frustrated_snarl audio cue when failing to find hidden player, got [${emittedCues.join(', ')}]`
+  );
+});
+
+test('Keeper never gets stuck in walls, furniture, doorways, or staircases when seeing and chasing player', () => {
+  const bp = buildMansionBlueprint();
+  const graph = new NavGraph(bp.navNodes);
+  const unlockedDoors = new Set<string>(bp.doors.map((d) => d.id));
+  const openDoors = new Set<string>(bp.doors.map((d) => d.id));
+
+  const chaseScenarios: Array<{ name: string; kPos: Vec3; pPos: Vec3 }> = [
+    { name: 'Across Dining Table', kPos: { x: 2.1, y: 0, z: -9.8 }, pPos: { x: -2.0, y: 0, z: -9.8 } },
+    { name: 'Courtyard Fountain', kPos: { x: 0, y: 0, z: 16.5 }, pPos: { x: 0, y: 0, z: 23.0 } },
+    { name: 'Guest Bed Obstacle', kPos: { x: -10.5, y: 0, z: 8.5 }, pPos: { x: -13.5, y: 0, z: 11.0 } },
+    { name: 'Grand Staircase West Aisle', kPos: { x: 2.5, y: 0, z: 1.5 }, pPos: { x: -2.5, y: 0, z: -3.0 } },
+    { name: 'Kitchen Island', kPos: { x: -8.0, y: 0, z: -4.2 }, pPos: { x: -12.5, y: 0, z: -4.2 } },
+    { name: 'Study to Library Wall Corner', kPos: { x: 9.0, y: 0, z: 0.5 }, pPos: { x: 9.0, y: 0, z: -7.0 } },
+  ];
+
+  for (const sc of chaseScenarios) {
+    const keeper = new KeeperAI(graph, 'hard', sc.kPos, 42);
+    keeper.yaw = Math.atan2(sc.pPos.x - sc.kPos.x, sc.pPos.z - sc.kPos.z);
+
+    let killed = false;
+    let stuckEpisodes = 0;
+    let zeroTicks = 0;
+    let prev = { ...keeper.position };
+
+    for (let i = 0; i < 240; i++) {
+      const ev = keeper.update(
+        makeInput(bp, {
+          dt: 0.05,
+          playerPos: sc.pPos,
+          playerFlashlightOn: true,
+          openDoorIds: openDoors,
+          unlockedDoorIds: unlockedDoors,
+        })
+      );
+      if (ev.attackedPlayer) {
+        killed = true;
+        break;
+      }
+      const moved = Math.hypot(keeper.position.x - prev.x, keeper.position.z - prev.z);
+      if ((keeper.state === 'CHASE' || keeper.state === 'LOST') && moved < 0.015) {
+        zeroTicks++;
+        if (zeroTicks === 18) stuckEpisodes++;
+      } else {
+        zeroTicks = 0;
+      }
+      prev = { ...keeper.position };
+    }
+
+    assert.equal(stuckEpisodes, 0, `${sc.name}: Keeper got stuck during sight/chase`);
+    assert.equal(killed, true, `${sc.name}: Keeper should cleanly navigate around obstacles and reach player`);
+  }
+});
+
+test('Keeper completes extended multi-floor patrol without getting stuck on walls or doorframes', () => {
+  const bp = buildMansionBlueprint();
+  const graph = new NavGraph(bp.navNodes);
+  const unlockedDoors = new Set<string>(bp.doors.map((d) => d.id));
+  const openDoors = new Set<string>();
+  const keeper = new KeeperAI(graph, 'normal', { x: 2.1, y: 0, z: -9.8 }, 777);
+
+  let anchor = { ...keeper.position };
+  let moveWindowTicks = 0;
+  let stuckWindows = 0;
+
+  for (let i = 0; i < 3000; i++) {
+    const ev = keeper.update(
+      makeInput(bp, {
+        dt: 0.05,
+        act: 3,
+        playerPos: { x: -20, y: 8.4, z: 5 },
+        openDoorIds: openDoors,
+        unlockedDoorIds: unlockedDoors,
+      })
+    );
+    if (ev.openedDoorId) openDoors.add(ev.openedDoorId);
+    if (keeper.state === 'PATROL') {
+      moveWindowTicks++;
+      if (moveWindowTicks === 40) {
+        const net =
+          Math.hypot(keeper.position.x - anchor.x, keeper.position.z - anchor.z) +
+          Math.abs(keeper.position.y - anchor.y);
+        if (net < 0.35) stuckWindows++;
+        anchor = { ...keeper.position };
+        moveWindowTicks = 0;
+      }
+    } else {
+      moveWindowTicks = 0;
+      anchor = { ...keeper.position };
+    }
+  }
+
+  assert.equal(stuckWindows, 0, 'Keeper must never stall in walls or doorframes during extended multi-floor patrol');
+});
+
 

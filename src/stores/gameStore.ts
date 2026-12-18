@@ -89,6 +89,13 @@ export interface GameUIStore {
   outcome: RunOutcome | null;
   webglError: string | null;
 
+  // Story Cutscene overlay state
+  cutsceneKind: 'intro' | 'ending' | null;
+  cutsceneSubtitle: string;
+  cutsceneCaption: string;
+  cutsceneFadeAlpha: number;
+  cutsceneAllowSkip: boolean;
+
   // Actions
   setScreen: (screen: GameScreen) => void;
   setDifficulty: (difficulty: Difficulty) => void;
@@ -111,6 +118,13 @@ export interface GameUIStore {
   showToast: (text: string, tone?: ActiveToast['tone']) => void;
   setOutcome: (outcome: RunOutcome | null) => void;
   setWebglError: (err: string | null) => void;
+  syncCutscene: (partial: {
+    cutsceneKind?: 'intro' | 'ending' | null;
+    cutsceneSubtitle?: string;
+    cutsceneCaption?: string;
+    cutsceneFadeAlpha?: number;
+    cutsceneAllowSkip?: boolean;
+  }) => void;
 }
 
 let toastSeq = 0;
@@ -168,6 +182,12 @@ export const useGameStore = create<GameUIStore>((set, get) => ({
   toast: null,
   outcome: null,
   webglError: null,
+
+  cutsceneKind: null,
+  cutsceneSubtitle: '',
+  cutsceneCaption: '',
+  cutsceneFadeAlpha: 0,
+  cutsceneAllowSkip: false,
 
   setScreen: (screen) => {
     if (typeof document !== 'undefined') {
@@ -230,6 +250,7 @@ export const useGameStore = create<GameUIStore>((set, get) => ({
 
   setOutcome: (outcome) => set({ outcome }),
   setWebglError: (webglError) => set({ webglError }),
+  syncCutscene: (partial) => set(partial),
 }));
 
 export function resetDefaultSettings(): GameSettings {

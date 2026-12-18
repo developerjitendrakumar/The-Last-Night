@@ -252,6 +252,7 @@ export function loadSettings(storage: StorageLike | null = getDefaultStorage()):
         ? Math.max(0.8, Math.min(1.3, parsed.mobileButtonScale))
         : DEFAULT_SETTINGS.mobileButtonScale,
       muted: typeof parsed.muted === 'boolean' ? parsed.muted : DEFAULT_SETTINGS.muted,
+      storyMode: typeof parsed.storyMode === 'boolean' ? parsed.storyMode : DEFAULT_SETTINGS.storyMode,
     };
   } catch {
     return { ...DEFAULT_SETTINGS };

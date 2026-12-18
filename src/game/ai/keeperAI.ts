@@ -39,10 +39,10 @@ export const KEEPER_ATTACK_STRIKE_RANGE = 3.45;
 export const KEEPER_ATTACK_DY_LIMIT = 1.65;
 
 export const PATROL_HIDING_CHECK_CHANCE: Record<Difficulty, number> = {
-  easy: 0.08,
+  easy: 0.04,
   normal: 0.18,
-  hard: 0.28,
-  nightmare: 0.42,
+  hard: 0.32,
+  nightmare: 0.5,
 };
 
 export interface KeeperMemory {
@@ -94,6 +94,8 @@ export interface KeeperUpdateEvents {
   audioCue: KeeperAudioCueKind | null;
   patrolReversed: boolean;
   patrolHidingCheckStarted: boolean;
+  failedSearchGaveUp: boolean;
+  prowlingNearHiddenPlayer: boolean;
   distanceToPlayer: number;
 }
 
@@ -127,6 +129,11 @@ export class KeeperAI {
   private repathTimer = 0;
   private losGraceTimer = 0;
   private stuckTimer = 0;
+  private directChaseBlockedTimer = 0;
+  private wallSlideSign: 1 | -1 = 1;
+  private stuckAnchorPos: Vec3 = { x: 0, y: 0, z: 0 };
+  private stuckProgressTimer = 0;
+  private consecutiveStuckCount = 0;
 
   // Closed-door physical opening state (Keeper never walks through closed doors)
   private openingDoorId: string | null = null;
@@ -166,6 +173,7 @@ export class KeeperAI {
       ? { x: startNode.x, y: startNode.y, z: startNode.z }
       : { x: 2.1, y: 0, z: -9.8 };
     this.yaw = 0;
+    this.stuckAnchorPos = { ...this.position };
     this.memory = this.createEmptyMemory();
     this.audioCueTimer = 2.0 + this.nextRandom() * 2.4;
     this.planNextPatrolTarget(new Set(), []);
@@ -306,6 +314,12 @@ export class KeeperAI {
     this.attackCooldown = 1.5;
     this.detectionMeter = 0;
     this.losGraceTimer = 0;
+    this.stuckTimer = 0;
+    this.directChaseBlockedTimer = 0;
+    this.wallSlideSign = 1;
+    this.stuckAnchorPos = { ...this.position };
+    this.stuckProgressTimer = 0;
+    this.consecutiveStuckCount = 0;
     this.openingDoorId = null;
     this.openingDoorTimer = 0;
     this.inspectTargetSpot = null;
@@ -407,13 +421,13 @@ export class KeeperAI {
       this.state = 'INVESTIGATE';
       this.stateTimer = 0;
       this.pendingImmediateAudioCue = 'heavy_exhale';
-      this.pathToPosition(this.memory.investigationTarget, doors, unlocked, colliders);
+      this.pathToPosition(this.memory.investigationTarget, doors, unlocked, colliders, context?.openDoorIds, context?.rooms);
     } else {
       this.state = 'SUSPICIOUS';
       this.stateTimer = 0.95;
       this.currentSpeed = 0;
       this.pendingImmediateAudioCue = 'raspy_mutter';
-      this.pathToPosition(this.memory.investigationTarget, doors, unlocked, colliders);
+      this.pathToPosition(this.memory.investigationTarget, doors, unlocked, colliders, context?.openDoorIds, context?.rooms);
     }
 
     return true;
@@ -568,11 +582,16 @@ export class KeeperAI {
       audioCue: null,
       patrolReversed: false,
       patrolHidingCheckStarted: false,
+      failedSearchGaveUp: false,
+      prowlingNearHiddenPlayer: false,
       distanceToPlayer: distToPlayer,
     };
 
     if (this.attackCooldown > 0) this.attackCooldown = Math.max(0, this.attackCooldown - dt);
     if (this.repathTimer > 0) this.repathTimer = Math.max(0, this.repathTimer - dt);
+    if (this.directChaseBlockedTimer > 0) {
+      this.directChaseBlockedTimer = Math.max(0, this.directChaseBlockedTimer - dt);
+    }
     this.memory.timeSinceLastDetection += dt;
     for (const [dId, cd] of this.lockedDoorCooldowns) {
       if (cd - dt <= 0) this.lockedDoorCooldowns.delete(dId);
@@ -642,10 +661,24 @@ export class KeeperAI {
       this.memory.searchTargetRoomId = this.memory.lastKnownPlayerRoomId;
       this.addRoomHeat(this.memory.lastKnownPlayerRoomId, Math.min(0.45, dt * 1.8));
       this.memory.timeSinceLastDetection = 0;
-      this.losGraceTimer = 0.55;
+      const losGraceByDiff: Record<Difficulty, number> = {
+        easy: 0.35,
+        normal: 0.55,
+        hard: 0.85,
+        nightmare: 1.15,
+      };
+      this.losGraceTimer = losGraceByDiff[this.difficulty];
 
-      // Instant full detection at close range (<= 6.0m) or when already chasing/searching/suspicious
-      const proximityBoost = distToPlayer <= 6.0 ? 25 : distToPlayer < 9.5 ? 2.6 : 1.15;
+      // Difficulty-scaled instant close detection & build-up
+      const instantDist =
+        this.difficulty === 'easy'
+          ? 4.5
+          : this.difficulty === 'normal'
+          ? 6.0
+          : this.difficulty === 'hard'
+          ? 7.5
+          : 9.2;
+      const proximityBoost = distToPlayer <= instantDist ? 25 : distToPlayer < instantDist + 3.5 ? 2.6 : 1.15;
       const flashlightBoost = input.playerFlashlightOn ? 1.45 : 1.0;
       const crouchFactor = input.playerCrouching ? 0.72 : 1.0;
       const fillRate = cfg.keeperDetectionSpeed * proximityBoost * flashlightBoost * crouchFactor;
@@ -663,8 +696,9 @@ export class KeeperAI {
           this.openingDoorId = null;
           this.inspectTargetSpot = null;
           this.inspectFromPatrol = false;
-          this.pathToPosition(input.playerPos, doors, unlockedDoorIds, input.colliders);
-          this.repathTimer = 0.4;
+          this.directChaseBlockedTimer = 0;
+          this.pathToPosition(input.playerPos, doors, unlockedDoorIds, input.colliders, input.openDoorIds, input.rooms);
+          this.repathTimer = 0.45;
         }
       } else if (this.detectionMeter >= 0.35 && this.state !== 'SUSPICIOUS' && this.state !== 'INVESTIGATE') {
         events.suspiciousAlert = true;
@@ -672,7 +706,7 @@ export class KeeperAI {
         this.stateTimer = 0.85;
         this.pendingImmediateAudioCue = 'heavy_exhale';
         this.memory.investigationTarget = { ...input.playerPos };
-        this.pathToPosition(input.playerPos, doors, unlockedDoorIds, input.colliders);
+        this.pathToPosition(input.playerPos, doors, unlockedDoorIds, input.colliders, input.openDoorIds, input.rooms);
       }
     } else {
       this.detectionMeter = Math.max(0, this.detectionMeter - dt * 0.45);
@@ -840,33 +874,75 @@ export class KeeperAI {
             ? input.playerPos
             : this.memory.lastKnownPlayerPos ?? input.playerPos;
 
-          // Only use direct straight-line pursuit if same floor, close, and obstacle ray is completely clear!
+          // Only use direct straight-line pursuit if same floor, hysteresis allows it,
+          // and full Keeper capsule + stair elevation check is completely unobstructed!
           const canDirectPursue =
             seesPlayer &&
-            Math.abs(dyP) < 0.85 &&
+            this.directChaseBlockedTimer <= 0 &&
+            Math.abs(dyP) < 0.72 &&
             distToPlayer < 6.5 &&
-            !this.hasDirectObstacle(this.position, target, input.colliders, input.openDoorIds);
+            !this.hasDirectObstacle(
+              this.position,
+              target,
+              input.colliders,
+              input.openDoorIds,
+              stairs,
+              floorLevels
+            );
 
           if (canDirectPursue) {
-            this.movePhysicalToward(target, chaseSpeed, dt, input, doors, unlockedDoorIds, stairs, floorLevels, events);
+            const directRes = this.movePhysicalToward(
+              target,
+              chaseSpeed,
+              dt,
+              input,
+              doors,
+              unlockedDoorIds,
+              stairs,
+              floorLevels,
+              events
+            );
+            // If direct pursuit gets jammed despite corridor ray, lock direct mode briefly and route around via NavGraph
+            if (directRes === 'moving' && this.currentSpeed < chaseSpeed * 0.22 && distToPlayer > 2.2) {
+              this.stuckTimer += dt;
+              if (this.stuckTimer > 0.28) {
+                this.stuckTimer = 0;
+                this.directChaseBlockedTimer = 1.35;
+                this.pathToPosition(target, doors, unlockedDoorIds, input.colliders, input.openDoorIds, input.rooms);
+                this.repathTimer = 0.48;
+              }
+            }
           } else {
             if (this.repathTimer <= 0 || this.pathIndex >= this.currentPath.length) {
-              this.pathToPosition(target, doors, unlockedDoorIds, input.colliders);
-              this.repathTimer = 0.42;
+              this.pathToPosition(target, doors, unlockedDoorIds, input.colliders, input.openDoorIds, input.rooms);
+              this.repathTimer = 0.48;
             }
-            const stepRes = this.followPath(chaseSpeed, dt, input, doors, unlockedDoorIds, stairs, floorLevels, events);
-            if (stepRes === 'blocked_locked') {
-              // Player slipped behind a locked door — lose pursuit and search outside
-              this.state = 'LOST';
-              events.lostPlayer = true;
+            if (this.pathIndex < this.currentPath.length) {
+              const stepRes = this.followPath(chaseSpeed, dt, input, doors, unlockedDoorIds, stairs, floorLevels, events);
+              if (stepRes === 'blocked_locked') {
+                // Player slipped behind a locked door — lose pursuit and search outside
+                this.state = 'LOST';
+                events.lostPlayer = true;
+              }
+            } else {
+              // Already at player's nearest NavNode (same room around an obstacle): steer physically toward player
+              this.movePhysicalToward(target, chaseSpeed, dt, input, doors, unlockedDoorIds, stairs, floorLevels, events);
             }
           }
         } else {
           // Genuinely lost visual contact: transition to LOST and pursue last known position
           this.state = 'LOST';
           events.lostPlayer = true;
+          this.pendingImmediateAudioCue = input.playerHidingSpotId ? 'taunt_mutter' : 'heavy_exhale';
           if (this.memory.lastKnownPlayerPos) {
-            this.pathToPosition(this.memory.lastKnownPlayerPos, doors, unlockedDoorIds, input.colliders);
+            this.pathToPosition(
+              this.memory.lastKnownPlayerPos,
+              doors,
+              unlockedDoorIds,
+              input.colliders,
+              input.openDoorIds,
+              input.rooms
+            );
           }
         }
         break;
@@ -904,8 +980,23 @@ export class KeeperAI {
       }
     }
 
+    // Net-displacement stuck recovery (prevents corner jitter or stair-boundary oscillation)
+    this.updateMovementProgress(dt, input, doors, unlockedDoorIds, events);
+
+    const playerHidingNear =
+      Boolean(input.playerHidingSpotId) &&
+      distToPlayer <= 16.5 &&
+      Math.abs(dyP) < 3.8 &&
+      (this.state === 'SEARCH' ||
+        this.state === 'LOST' ||
+        this.state === 'INVESTIGATE' ||
+        this.state === 'SUSPICIOUS' ||
+        this.state === 'INSPECT_HIDING' ||
+        distToPlayer <= 12.0);
+    events.prowlingNearHiddenPlayer = playerHidingNear;
+
     // Emit periodic or state-triggered unpredictable spatialized Keeper audio cues
-    this.stepAudioCue(dt, events);
+    this.stepAudioCue(dt, events, playerHidingNear);
 
     return events;
   }
@@ -1052,6 +1143,8 @@ export class KeeperAI {
     }
 
     if (this.stateTimer <= 0) {
+      events.failedSearchGaveUp = true;
+      this.pendingImmediateAudioCue = 'frustrated_snarl';
       this.state = 'RETURN';
       this.memory.lastKnownPlayerPos = null;
       this.memory.lastKnownPlayerRoomId = null;
@@ -1103,9 +1196,16 @@ export class KeeperAI {
       this.animProgress = 0;
       const moveSpeed = (isWitnessed ? cfg.keeperChaseSpeed * 0.85 : cfg.keeperPatrolSpeed * 1.15) * actSpeedMult;
       const canDirectReach =
-        Math.abs(dy) < 0.85 &&
+        Math.abs(dy) < 0.72 &&
         distToExit < 7.5 &&
-        !this.hasDirectObstacle(this.position, spot.exitPosition, input.colliders, input.openDoorIds);
+        !this.hasDirectObstacle(
+          this.position,
+          spot.exitPosition,
+          input.colliders,
+          input.openDoorIds,
+          stairs,
+          floorLevels
+        );
 
       if (!canDirectReach && this.pathIndex < this.currentPath.length) {
         const res = this.followPath(moveSpeed, dt, input, doors, unlockedDoorIds, stairs, floorLevels, events);
@@ -1155,6 +1255,8 @@ export class KeeperAI {
 
     if (this.inspectPhaseTimer <= 0) {
       this.inspectTargetSpot = null;
+      events.failedSearchGaveUp = true;
+      this.pendingImmediateAudioCue = 'frustrated_snarl';
       if (this.inspectFromPatrol) {
         this.inspectFromPatrol = false;
         this.state = 'PATROL';
@@ -1169,11 +1271,17 @@ export class KeeperAI {
   }
 
   private beginAttack(caughtSpotId: string | null): void {
+    const cooldownByDiff: Record<Difficulty, number> = {
+      easy: 3.2,
+      normal: 2.4,
+      hard: 1.85,
+      nightmare: 1.35,
+    };
     this.state = 'ATTACK';
     this.attackTimer = 0;
     this.attackHitDealt = false;
     this.attackCaughtHidingSpotId = caughtSpotId;
-    this.attackCooldown = 2.4;
+    this.attackCooldown = cooldownByDiff[this.difficulty];
     this.currentSpeed = 0;
     this.animAction = 'attack_windup';
     this.animProgress = 0;
@@ -1272,27 +1380,28 @@ export class KeeperAI {
   // =========================================================================
   // UNPREDICTABLE PATROL, AUDIO CUES & LOCKED-DOOR-AWARE PATHFINDING
   // =========================================================================
-  private stepAudioCue(dt: number, events: KeeperUpdateEvents): void {
+  private stepAudioCue(dt: number, events: KeeperUpdateEvents, playerHidingNear = false): void {
     if (this.pendingImmediateAudioCue) {
-      this.flushPendingAudioCue(events);
+      this.flushPendingAudioCue(events, playerHidingNear);
       return;
     }
 
-    const cadenceMult =
+    const baseCadence =
       this.state === 'SEARCH' ||
       this.state === 'SUSPICIOUS' ||
       this.state === 'INSPECT_HIDING' ||
       this.state === 'LOST'
-        ? 1.4
+        ? 1.45
         : this.state === 'INVESTIGATE'
-        ? 1.22
+        ? 1.25
         : 1.0;
+    const cadenceMult = baseCadence * (playerHidingNear ? 1.35 : 1.0);
 
     this.audioCueTimer -= dt * cadenceMult;
     if (this.audioCueTimer > 0) return;
 
     this.audioCueTimer = this.computeNextAudioCueDelay();
-    const pool = this.getAudioCuePoolForState();
+    const pool = this.getAudioCuePoolForState(playerHidingNear);
     if (pool.length === 0) return;
 
     let candidate = pool[Math.floor(this.nextRandom() * pool.length)];
@@ -1304,15 +1413,15 @@ export class KeeperAI {
     events.audioCue = candidate;
   }
 
-  private flushPendingAudioCue(events: KeeperUpdateEvents): void {
+  private flushPendingAudioCue(events: KeeperUpdateEvents, playerHidingNear = false): void {
     if (!this.pendingImmediateAudioCue || events.audioCue) return;
     let cue = this.pendingImmediateAudioCue;
     this.pendingImmediateAudioCue = null;
-    if (cue === this.lastAudioCue) {
+    if (cue === this.lastAudioCue && cue !== 'frustrated_snarl') {
       if (this.state === 'INSPECT_HIDING') {
         cue = cue === 'knife_scrape' ? 'heavy_exhale' : 'knife_scrape';
       } else {
-        const pool = this.getAudioCuePoolForState().filter((c) => c !== this.lastAudioCue);
+        const pool = this.getAudioCuePoolForState(playerHidingNear).filter((c) => c !== this.lastAudioCue);
         if (pool.length > 0) {
           cue = pool[Math.floor(this.nextRandom() * pool.length)];
         }
@@ -1328,20 +1437,23 @@ export class KeeperAI {
     return 3.4 + this.nextRandom() * 3.1 + this.nextRandom() * 2.1;
   }
 
-  private getAudioCuePoolForState(): KeeperAudioCueKind[] {
+  private getAudioCuePoolForState(playerHidingNear = false): KeeperAudioCueKind[] {
+    if (playerHidingNear && this.state !== 'CHASE' && this.state !== 'ATTACK') {
+      return ['taunt_mutter', 'heavy_exhale', 'knife_scrape', 'keyring_jangle', 'raspy_mutter'];
+    }
     switch (this.state) {
       case 'IDLE':
         return ['raspy_mutter', 'heavy_exhale', 'keyring_jangle', 'lantern_creak'];
       case 'SUSPICIOUS':
       case 'INVESTIGATE':
-        return ['heavy_exhale', 'knife_scrape', 'keyring_jangle', 'raspy_mutter'];
+        return ['heavy_exhale', 'knife_scrape', 'keyring_jangle', 'raspy_mutter', 'taunt_mutter'];
       case 'SEARCH':
       case 'LOST':
-        return ['knife_scrape', 'heavy_exhale', 'raspy_mutter', 'lantern_creak'];
+        return ['taunt_mutter', 'knife_scrape', 'heavy_exhale', 'raspy_mutter', 'lantern_creak'];
       case 'INSPECT_HIDING':
         return ['knife_scrape', 'heavy_exhale', 'keyring_jangle'];
       case 'RETURN':
-        return ['raspy_mutter', 'lantern_creak', 'distant_thud'];
+        return ['frustrated_snarl', 'raspy_mutter', 'lantern_creak', 'distant_thud'];
       case 'CHASE':
         return ['heavy_exhale', 'knife_scrape'];
       case 'PATROL':
@@ -1542,10 +1654,14 @@ export class KeeperAI {
     target: Vec3,
     doors: readonly DoorDef[],
     unlockedDoorIds: ReadonlySet<string>,
-    colliders: readonly AABB[]
+    colliders: readonly AABB[],
+    openDoorIds?: ReadonlySet<string>,
+    rooms?: readonly RoomDef[]
   ): void {
     const edgeFilter = this.makeEdgeFilter(doors, unlockedDoorIds, colliders);
-    let path = this.navGraph.findPathBetweenPositions(this.position, target, edgeFilter);
+    const fromPenalty = this.makeNodePenalty(this.position, colliders, rooms);
+    const toPenalty = this.makeNodePenalty(target, colliders, rooms);
+    let path = this.navGraph.findPathBetweenPositions(this.position, target, edgeFilter, fromPenalty, toPenalty);
     if (path.length === 0) {
       // Target is behind a locked door — route to the closest reachable node outside that door
       const nearestReachable = this.navGraph.findNearestReachableNode(this.position, target, edgeFilter);
@@ -1553,14 +1669,62 @@ export class KeeperAI {
         path = this.navGraph.findPathBetweenPositions(
           this.position,
           { x: nearestReachable.x, y: nearestReachable.y, z: nearestReachable.z },
-          edgeFilter
+          edgeFilter,
+          fromPenalty
         );
       }
     }
     if (path.length > 0) {
       this.currentPath = path;
       this.pathIndex = 0;
+
+      // Advance past any starting waypoints that sit behind Keeper relative to the next clear waypoint
+      while (this.pathIndex + 1 < path.length) {
+        const cur = path[this.pathIndex];
+        const nxt = path[this.pathIndex + 1];
+        if (Math.abs(nxt.y - this.position.y) >= 1.1) break;
+
+        const toCurX = cur.x - this.position.x;
+        const toCurZ = cur.z - this.position.z;
+        const toNxtX = nxt.x - this.position.x;
+        const toNxtZ = nxt.z - this.position.z;
+        const segX = nxt.x - cur.x;
+        const segZ = nxt.z - cur.z;
+
+        const distCur = Math.hypot(toCurX, toCurZ);
+        const betweenCurAndNxt = toCurX * toNxtX + toCurZ * toNxtZ < 0;
+        const pastStartOnSeg = segX * (this.position.x - cur.x) + segZ * (this.position.z - cur.z) > 0;
+
+        if (
+          (distCur < 0.9 || betweenCurAndNxt || pastStartOnSeg) &&
+          !this.hasDirectObstacle(this.position, nxt, colliders, openDoorIds ?? new Set(), undefined, undefined, true)
+        ) {
+          this.pathIndex += 1;
+        } else {
+          break;
+        }
+      }
     }
+  }
+
+  private makeNodePenalty(
+    pos: Vec3,
+    colliders: readonly AABB[],
+    rooms?: readonly RoomDef[]
+  ): ((node: NavNode) => number) | undefined {
+    if (colliders.length === 0 && !rooms?.length) return undefined;
+    const roomId = rooms ? this.resolveRoomId(pos, rooms) : null;
+    const solidWallColliders = colliders.filter((c) => c.blocksMovement !== false && !c.doorId);
+    return (node: NavNode) => {
+      if (Math.abs(node.y - pos.y) > 1.8) return 1800;
+      if (solidWallColliders.length > 0) {
+        const from: Vec3 = { x: pos.x, y: pos.y + 1.15, z: pos.z };
+        const to: Vec3 = { x: node.x, y: node.y + 1.15, z: node.z };
+        if (hasLineOfSight(from, to, solidWallColliders)) return 0;
+      }
+      if (roomId && node.roomId === roomId) return 0;
+      return solidWallColliders.length === 0 ? 0 : 2400;
+    };
   }
 
   /**
@@ -1721,7 +1885,7 @@ export class KeeperAI {
     const rawNextX = this.position.x + dirX * step;
     const rawNextZ = this.position.z + dirZ * step;
 
-    const resolved = resolveHorizontalCollision(
+    let resolved = resolveHorizontalCollision(
       rawNextX,
       this.position.y,
       rawNextZ,
@@ -1731,7 +1895,57 @@ export class KeeperAI {
       input.openDoorIds
     );
 
-    const actualMoved = Math.hypot(resolved.x - this.position.x, resolved.z - this.position.z);
+    let actualMoved = Math.hypot(resolved.x - this.position.x, resolved.z - this.position.z);
+
+    // Corner / doorframe / furniture tangent steering: if straight motion catches on an obstacle,
+    // smoothly slide around it instead of wedging into walls or corners.
+    if (resolved.collided && actualMoved < step * 0.6 && step > 0.004) {
+      const s = this.wallSlideSign;
+      const probeAngles = [
+        (35 * Math.PI) / 180 * s,
+        (-35 * Math.PI) / 180 * s,
+        (68 * Math.PI) / 180 * s,
+        (-68 * Math.PI) / 180 * s,
+        (100 * Math.PI) / 180 * s,
+        (-100 * Math.PI) / 180 * s,
+      ];
+
+      let bestCand = resolved;
+      let bestScore = actualMoved;
+      let bestAngleSign = s;
+
+      for (let i = 0; i < probeAngles.length; i++) {
+        const ang = probeAngles[i];
+        const cosA = Math.cos(ang);
+        const sinA = Math.sin(ang);
+        const pDirX = dirX * cosA - dirZ * sinA;
+        const pDirZ = dirX * sinA + dirZ * cosA;
+        const cand = resolveHorizontalCollision(
+          this.position.x + pDirX * step,
+          this.position.y,
+          this.position.z + pDirZ * step,
+          KEEPER_RADIUS,
+          KEEPER_HEIGHT,
+          input.colliders,
+          input.openDoorIds
+        );
+        const moved = Math.hypot(cand.x - this.position.x, cand.z - this.position.z);
+        const forwardDot = ((cand.x - this.position.x) * dirX + (cand.z - this.position.z) * dirZ);
+        const score = moved * 0.75 + Math.max(-step * 0.25, forwardDot) * 0.65;
+        if (moved > step * 0.35 && score > bestScore) {
+          bestScore = score;
+          bestCand = cand;
+          bestAngleSign = ang >= 0 ? 1 : -1;
+        }
+      }
+
+      if (bestScore > actualMoved + 0.002) {
+        resolved = bestCand;
+        actualMoved = Math.hypot(resolved.x - this.position.x, resolved.z - this.position.z);
+        this.wallSlideSign = bestAngleSign;
+      }
+    }
+
     this.position.x = resolved.x;
     this.position.z = resolved.z;
 
@@ -1758,10 +1972,10 @@ export class KeeperAI {
     this.currentSpeed = dt > 0 ? actualMoved / dt : 0;
     this.turnToward(target, dt * (this.state === 'CHASE' ? 9.0 : 6.2));
 
-    // Guard against snagging on tight furniture corners
+    // Quick waypoint skip if jammed directly on a corner
     if (resolved.collided && actualMoved < step * 0.2) {
       this.stuckTimer += dt;
-      if (this.stuckTimer > 0.65) {
+      if (this.stuckTimer > 0.45) {
         this.stuckTimer = 0;
         this.pathIndex = Math.min(this.currentPath.length, this.pathIndex + 1);
       }
@@ -1772,19 +1986,174 @@ export class KeeperAI {
     return 'moving';
   }
 
+  private updateMovementProgress(
+    dt: number,
+    input: KeeperUpdateInput,
+    doors: readonly DoorDef[],
+    unlockedDoorIds: ReadonlySet<string>,
+    events: KeeperUpdateEvents
+  ): void {
+    const isActiveMove =
+      !this.openingDoorId &&
+      !(this.state === 'SEARCH' && this.searchPauseTimer > 0) &&
+      !(this.state === 'INSPECT_HIDING' && this.inspectTargetSpot && Math.hypot(this.inspectTargetSpot.exitPosition.x - this.position.x, this.inspectTargetSpot.exitPosition.z - this.position.z) <= 0.92) &&
+      (this.state === 'PATROL' ||
+        this.state === 'INVESTIGATE' ||
+        this.state === 'SEARCH' ||
+        this.state === 'INSPECT_HIDING' ||
+        this.state === 'CHASE' ||
+        this.state === 'LOST' ||
+        this.state === 'RETURN');
+
+    if (!isActiveMove) {
+      this.stuckAnchorPos = { ...this.position };
+      this.stuckProgressTimer = 0;
+      return;
+    }
+
+    this.stuckProgressTimer += dt;
+    if (this.stuckProgressTimer < 0.55) return;
+
+    const netDist =
+      Math.hypot(this.position.x - this.stuckAnchorPos.x, this.position.z - this.stuckAnchorPos.z) +
+      Math.abs(this.position.y - this.stuckAnchorPos.y);
+    this.stuckAnchorPos = { ...this.position };
+    this.stuckProgressTimer = 0;
+
+    if (netDist >= 0.28) {
+      this.consecutiveStuckCount = 0;
+      return;
+    }
+
+    // Net displacement was negligible (wall snag or oscillation): actively recover!
+    this.wallSlideSign = this.wallSlideSign === 1 ? -1 : 1;
+    this.consecutiveStuckCount += 1;
+
+    // Gentle de-penetration nudge out of any overlapping collider
+    const depen = resolveHorizontalCollision(
+      this.position.x,
+      this.position.y,
+      this.position.z,
+      KEEPER_RADIUS + 0.03,
+      KEEPER_HEIGHT,
+      input.colliders,
+      input.openDoorIds
+    );
+    this.position.x = depen.x;
+    this.position.z = depen.z;
+
+    if (this.state === 'CHASE') {
+      this.directChaseBlockedTimer = 1.4;
+      const chaseTarget = this.memory.lastKnownPlayerPos ?? input.playerPos;
+      this.pathToPosition(chaseTarget, doors, unlockedDoorIds, input.colliders, input.openDoorIds, input.rooms);
+      if (this.consecutiveStuckCount >= 2 && this.pathIndex + 1 < this.currentPath.length) {
+        this.pathIndex += 1;
+      }
+    } else if (this.state === 'INSPECT_HIDING') {
+      if (this.consecutiveStuckCount >= 2) {
+        if (this.inspectTargetSpot) {
+          this.markHidingSpotChecked(this.inspectTargetSpot.id);
+        }
+        this.inspectTargetSpot = null;
+        this.memory.witnessedHidingSpotId = null;
+        this.inspectFromPatrol = false;
+        this.state = 'RETURN';
+        this.planReturnPath(unlockedDoorIds, doors, input.colliders);
+      } else if (this.inspectTargetSpot) {
+        this.pathToPosition(
+          this.inspectTargetSpot.exitPosition,
+          doors,
+          unlockedDoorIds,
+          input.colliders,
+          input.openDoorIds,
+          input.rooms
+        );
+      }
+    } else if (this.state === 'PATROL') {
+      if (this.consecutiveStuckCount >= 2) {
+        const reversed = this.planNextPatrolTarget(unlockedDoorIds, doors, input.colliders);
+        if (reversed) events.patrolReversed = true;
+        this.consecutiveStuckCount = 0;
+      } else if (this.pathIndex + 1 < this.currentPath.length) {
+        this.pathIndex += 1;
+      } else {
+        this.planNextPatrolTarget(unlockedDoorIds, doors, input.colliders);
+      }
+    } else if (this.pathIndex + 1 < this.currentPath.length) {
+      this.pathIndex += 1;
+    } else if (this.state === 'SEARCH') {
+      this.searchWaypointIndex += 1;
+      this.currentPath = [];
+      this.pathIndex = 0;
+    } else {
+      this.state = 'RETURN';
+      this.planReturnPath(unlockedDoorIds, doors, input.colliders);
+    }
+  }
+
   private hasDirectObstacle(
     from: Vec3,
     to: Vec3,
     colliders: readonly AABB[],
-    openDoorIds: ReadonlySet<string>
+    openDoorIds: ReadonlySet<string>,
+    stairs?: readonly StairZone[],
+    floorLevels?: readonly number[],
+    ignoreDoors = false
   ): boolean {
     const dx = to.x - from.x;
     const dz = to.z - from.z;
     const dist = Math.hypot(dx, dz);
     if (dist < 0.2) return false;
-    const origin: Vec3 = { x: from.x, y: from.y + 0.9, z: from.z };
-    const dir: Vec3 = { x: dx / dist, y: 0, z: dz / dist };
-    return castObstacleRay(origin, dir, dist - 0.3, colliders, openDoorIds) !== null;
+
+    const dirX = dx / dist;
+    const dirZ = dz / dist;
+    const dir: Vec3 = { x: dirX, y: 0, z: dirZ };
+    const perpX = -dirZ * (KEEPER_RADIUS + 0.04);
+    const perpZ = dirX * (KEEPER_RADIUS + 0.04);
+    const rayMaxDist = Math.max(0.1, dist - 0.22);
+
+    const activeColliders = ignoreDoors
+      ? colliders.filter((c) => !c.doorId)
+      : colliders;
+
+    // Check 3 shoulder-width horizontal lanes (left, center, right) across BOTH knee height
+    // (catches tables/beds/fountains) and chest height (catches walls/doorframes)
+    const heights = [0.42, 1.18];
+    const offsets = [
+      { ox: 0, oz: 0 },
+      { ox: perpX, oz: perpZ },
+      { ox: -perpX, oz: -perpZ },
+    ];
+
+    for (let h = 0; h < heights.length; h++) {
+      const hy = heights[h];
+      for (let o = 0; o < offsets.length; o++) {
+        const origin: Vec3 = {
+          x: from.x + offsets[o].ox,
+          y: from.y + hy,
+          z: from.z + offsets[o].oz,
+        };
+        if (castObstacleRay(origin, dir, rayMaxDist, activeColliders, openDoorIds) !== null) {
+          return true;
+        }
+      }
+    }
+
+    // Prevent direct cutting across steep stair ramps/side drops when target is on flat ground
+    if (stairs && stairs.length > 0 && floorLevels && Math.abs(to.y - from.y) < 0.65) {
+      const samples = Math.min(4, Math.max(1, Math.floor(dist / 1.4)));
+      for (let s = 1; s <= samples; s++) {
+        const t = s / (samples + 1);
+        const sx = from.x + dx * t;
+        const sz = from.z + dz * t;
+        const sy = sampleWalkableFloorY(sx, from.y, sz, stairs, floorLevels);
+        if (Math.abs(sy - from.y) > 0.65) {
+          return true;
+        }
+      }
+    }
+
+    return false;
   }
 
   private findDoorAlongSegment(

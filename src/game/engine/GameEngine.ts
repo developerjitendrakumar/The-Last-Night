@@ -92,6 +92,15 @@ import {
   computeFloorVisibilityFlags,
   resolveRenderBudget,
 } from './perfOptimizer';
+import {
+  ENDING_STORY_DURATION,
+  INTRO_STORY_DURATION,
+  type StoryCutsceneKeyframe,
+  type StoryCutsceneKind,
+  evaluateEndingStoryKeyframe,
+  evaluateIntroStoryKeyframe,
+  getIntroWelcomeSpeech,
+} from './storyCutscenes';
 
 // Pre-allocated scratch objects for zero-GC render loop
 const _forward = new THREE.Vector3();
@@ -270,8 +279,15 @@ export class GameEngine {
   private deathDuration = 1.9;
   private deathStartEyeHeight: number = PLAYER_CONFIG.eyeOffsetStanding;
   private activeEndingCinematic: EndingId | null = null;
+  private activeStoryCutscene: {
+    kind: StoryCutsceneKind;
+    endingId?: EndingId;
+    elapsed: number;
+    cuesFired: Set<string>;
+  } | null = null;
   private cinematicTimer = 0;
   private showcasePose: { state: KeeperState; action: KeeperAnimAction; speed: number; progress: number } | null = null;
+  private staticShowcase = false;
 
   // Unified input state
   private keysHeld = new Set<string>();
@@ -565,11 +581,16 @@ export class GameEngine {
   // =========================================================================
   // CAMPAIGN LIFECYCLE (New Game, Continue, Pause, Resume, Restart)
   // =========================================================================
-  public startNewGame(difficulty: Difficulty, fromUserGesture = true): void {
+  public startNewGame(
+    difficulty: Difficulty,
+    fromUserGesture = true,
+    playStoryOverride?: boolean
+  ): void {
     if (fromUserGesture) {
       this.sound.initOnUserGesture();
       this.sound.setPaused(false);
     }
+    this.sound.stopKeeperVoice();
     clearSave();
 
     const cfg = DIFFICULTY_CONFIGS[difficulty];
@@ -602,8 +623,10 @@ export class GameEngine {
     this.puzzles = createInitialPuzzleState();
     this.deathTimer = 0;
     this.activeEndingCinematic = null;
+    this.activeStoryCutscene = null;
     this.cinematicTimer = 0;
     this.showcasePose = null;
+    this.staticShowcase = false;
     this.currentPrompt = null;
 
     this.resetWorldEntitiesFromState();
@@ -622,7 +645,56 @@ export class GameEngine {
     store.setInspectedItemId(null);
     store.setActiveStationPanel(null);
     store.setSettingsOpen(false);
+
+    const shouldPlayStory = playStoryOverride ?? store.settings.storyMode;
+    if (shouldPlayStory) {
+      this.activeStoryCutscene = {
+        kind: 'intro',
+        elapsed: 0,
+        cuesFired: new Set(),
+      };
+      store.syncHud({ damageFlash: 0, nightTransitionText: null });
+      store.setScreen('cutscene');
+      const kf = evaluateIntroStoryKeyframe(0, this.difficulty, this.baseFov);
+      this.applyStoryCutsceneFrame(kf, 0.016);
+      this.syncCutsceneOverlay(kf);
+      this.renderFrame();
+      return;
+    }
+
+    this.beginActOnePlaythrough();
+  }
+
+  private beginActOnePlaythrough(): void {
+    const store = useGameStore.getState();
+    this.activeStoryCutscene = null;
+    this.mansion.mainGateLeft.rotation.y = 0;
+    this.mansion.mainGateRight.rotation.y = 0;
+    this.keeperModel.group.visible = true;
+    this.keeperModel.group.position.set(
+      this.keeperAI.position.x,
+      this.keeperAI.position.y,
+      this.keeperAI.position.z
+    );
+    this.keeperModel.group.rotation.y = this.keeperAI.yaw;
+    this.playerPos = { ...this.blueprint.playerSpawn.position };
+    this.playerYaw = this.blueprint.playerSpawn.yaw;
+    this.playerPitch = -0.05;
+    this.cameraRollCurrent = 0;
+    this.currentFov = this.baseFov;
+    this.camera.fov = this.baseFov;
+    this.camera.updateProjectionMatrix();
+
+    store.syncHud({ damageFlash: 0, nightTransitionText: null });
+    store.syncCutscene({
+      cutsceneKind: null,
+      cutsceneSubtitle: '',
+      cutsceneCaption: '',
+      cutsceneFadeAlpha: 0,
+      cutsceneAllowSkip: false,
+    });
     store.setScreen('playing');
+    this.applyZoneAtmosphere('ground', 2.0);
     this.updateCameraTransform(0.016);
     this.updatePooledLights(this.playerPos, 0.016);
     this.viewmodel.update(0.016, {
@@ -635,10 +707,21 @@ export class GameEngine {
       crouching: false,
       headBobEnabled: store.settings.headBob,
     });
-    this.renderer.render(this.scene, this.camera);
+    this.renderFrame();
     this.pushHudState(true);
     store.showToast('Act I — Find the Flashlight and Guest Room Key to leave this room.', 'info');
     platformAdapter.gameplayStart();
+  }
+
+  public skipCutscene(): void {
+    if (!this.activeStoryCutscene) return;
+    if (this.activeStoryCutscene.kind === 'intro') {
+      this.sound.stopKeeperVoice();
+      this.beginActOnePlaythrough();
+    } else if (this.activeStoryCutscene.kind === 'ending') {
+      this.sound.stopKeeperVoice();
+      this.finishEndingStoryCutscene();
+    }
   }
 
   /**
@@ -646,7 +729,50 @@ export class GameEngine {
    */
   public positionGameplayShowcase(mode: string): void {
     const store = useGameStore.getState();
+    if (mode === 'pickups') {
+      this.staticShowcase = true;
+      this.hasFlashlight = true;
+      this.flashlightOn = true;
+      this.flashlightBattery = 92;
+      this.inventoryIds = ['guest_room_key', 'doc_awakening'];
+      this.equippedItemId = 'guest_room_key';
+      // Keep world flashlight & awakening note visible on the desk, plus place nearby sample items on floor/desk edge for full verification
+      this.resetWorldEntitiesFromState();
+      const fl = this.mansion.items.get('flashlight');
+      if (fl) {
+        fl.collected = false;
+        fl.group.visible = true;
+      }
+      const doc = this.mansion.items.get('doc_awakening');
+      if (doc) {
+        doc.collected = false;
+        doc.group.visible = true;
+      }
+      this.playerPos = { x: -12.0, y: 0, z: 7.4 };
+      this.playerYaw = 0.08;
+      this.playerPitch = -0.34;
+      for (let i = 0; i < 20; i++) {
+        this.viewmodel.update(0.04, {
+          visible: true,
+          hasFlashlight: true,
+          flashlightOn: true,
+          equippedItemId: 'guest_room_key',
+          moveSpeed: 0,
+          sprinting: false,
+          crouching: false,
+          headBobEnabled: true,
+        });
+      }
+      this.updateCameraTransform(0.016);
+      this.updatePooledLights(this.playerPos, 0.016);
+      this.updateFlashlight(0.016);
+      this.renderer.render(this.scene, this.camera);
+      this.pushHudState(true);
+      return;
+    }
+
     if (mode === 'viewmodel') {
+      this.staticShowcase = true;
       this.hasFlashlight = true;
       this.flashlightOn = true;
       this.flashlightBattery = 88;
@@ -689,6 +815,7 @@ export class GameEngine {
     }
 
     if (mode === 'hiding') {
+      this.staticShowcase = true;
       this.hasFlashlight = true;
       this.flashlightOn = true;
       this.handleHideInteract('hide_guest_wardrobe');
@@ -746,6 +873,7 @@ export class GameEngine {
     }
 
     if (mode === 'breaker') {
+      this.staticShowcase = true;
       this.hasFlashlight = true;
       this.flashlightOn = true;
       this.inventoryIds = ['fuse_cartridge', 'copper_wire', 'guest_room_key'];
@@ -778,15 +906,73 @@ export class GameEngine {
           : mode === 'victory_garage'
           ? 'garage'
           : 'secret_tunnel';
-      this.triggerVictory(ending);
-      this.updateEndingCinematic(0.8);
-      this.renderer.render(this.scene, this.camera);
+      this.triggerVictory(ending, true);
+      this.renderFrame();
+    }
+  }
+
+  /**
+   * Programmatic inspection helper (activated only via query param ?story=, zero debug UI).
+   */
+  public positionStoryShowcase(mode: string): void {
+    const store = useGameStore.getState();
+    this.staticShowcase = true;
+    const stepCutsceneAt = (kind: StoryCutsceneKind, elapsed: number, endingId?: EndingId) => {
+      this.activeStoryCutscene = {
+        kind,
+        endingId,
+        elapsed,
+        cuesFired: new Set([
+          'storm',
+          'ambush_footsteps',
+          'ambush_voice',
+          'ambush_hit',
+          'wake_steps',
+          'wake_voice',
+          'escape_chase_voice',
+          'rage_voice',
+          'rage_storm',
+        ]),
+      };
+      store.setScreen('cutscene');
+      const kf =
+        kind === 'intro'
+          ? evaluateIntroStoryKeyframe(elapsed, this.difficulty, this.baseFov)
+          : evaluateEndingStoryKeyframe(elapsed, endingId ?? 'main_gate', this.baseFov);
+      // Warm animation joints smoothly to exact target pose
+      for (let i = 0; i < 20; i++) {
+        this.applyStoryCutsceneFrame(kf, 0.04);
+      }
+      this.syncCutsceneOverlay(kf);
+      this.renderFrame();
+    };
+
+    if (mode === 'intro_arrival') {
+      stepCutsceneAt('intro', 2.4);
+    } else if (mode === 'intro_ambush') {
+      stepCutsceneAt('intro', 8.1);
+    } else if (mode === 'intro_wake') {
+      stepCutsceneAt('intro', 13.6);
+    } else if (mode === 'ending_gate' || mode === 'ending_leave') {
+      this.puzzles.main_gate = true;
+      stepCutsceneAt('ending', 3.6, 'main_gate');
+    } else if (mode === 'ending_garage') {
+      stepCutsceneAt('ending', 2.8, 'garage');
+    } else if (mode === 'ending_tunnel') {
+      stepCutsceneAt('ending', 3.4, 'secret_tunnel');
+    } else if (mode === 'ending_angry' || mode === 'ending_angry_gate') {
+      stepCutsceneAt('ending', 7.8, 'main_gate');
+    } else if (mode === 'ending_angry_garage') {
+      stepCutsceneAt('ending', 7.8, 'garage');
+    } else if (mode === 'ending_angry_tunnel') {
+      stepCutsceneAt('ending', 7.8, 'secret_tunnel');
     }
   }
 
   public positionForInspection(roomId: string, yaw?: number): void {
     const node = this.blueprint.navNodes.find((n) => n.roomId === roomId);
     if (!node) return;
+    this.staticShowcase = true;
     this.playerPos = { x: node.x, y: node.y, z: node.z };
     if (typeof yaw === 'number' && Number.isFinite(yaw)) {
       this.playerYaw = yaw;
@@ -909,6 +1095,8 @@ export class GameEngine {
     this.deathTimer = 0;
     this.activeEndingCinematic = null;
     this.cinematicTimer = 0;
+    this.showcasePose = null;
+    this.staticShowcase = false;
 
     this.resetWorldEntitiesFromState();
     this.keeperAI.setDifficulty(this.difficulty);
@@ -962,8 +1150,19 @@ export class GameEngine {
     this.keysHeld.clear();
     this.exitPointerLock();
     this.sound.setPaused(false);
+    this.sound.stopKeeperVoice();
     this.activeEndingCinematic = null;
+    this.activeStoryCutscene = null;
+    this.keeperModel.group.visible = true;
     const store = useGameStore.getState();
+    store.syncCutscene({
+      cutsceneKind: null,
+      cutsceneSubtitle: '',
+      cutsceneCaption: '',
+      cutsceneFadeAlpha: 0,
+      cutsceneAllowSkip: false,
+    });
+    store.syncHud({ damageFlash: 0 });
     store.setInventoryOpen(false);
     store.setArchiveKeypadOpen(false);
     store.setActiveDocumentId(null);
@@ -1046,7 +1245,7 @@ export class GameEngine {
     if (item.id === 'battery_pack_1' || item.id === 'battery_pack_2') {
       this.flashlightBattery = Math.min(100, this.flashlightBattery + 55);
       this.consumeItem(item.id);
-      this.sound.playPickup();
+      this.sound.playPickup('battery');
       useGameStore.getState().showToast('Flashlight recharged (+55%).', 'success');
       this.saveProgress();
       this.pushHudState(true);
@@ -1056,7 +1255,7 @@ export class GameEngine {
     if (item.id === 'medkit') {
       this.stamina = PLAYER_CONFIG.maxStamina;
       this.consumeItem(item.id);
-      this.sound.playPickup();
+      this.sound.playPickup('medkit');
       useGameStore.getState().showToast('Stamina restored and pulse steadied.', 'success');
       this.saveProgress();
       this.pushHudState(true);
@@ -1205,7 +1404,7 @@ export class GameEngine {
       }
       this.hidingSpotId = null;
       this.playerPos = { ...this.hidingExitPos };
-      this.sound.playDoor(true, false);
+      this.sound.playHidingTransition(false, hs?.def.type);
       store.showToast('Stepped out of hiding.', 'info');
       this.pushHudState(true);
       return;
@@ -1237,7 +1436,17 @@ export class GameEngine {
     runtime.collected = true;
     runtime.group.visible = false;
     delete this.droppedItems[itemId];
-    this.sound.playPickup();
+    const soundCat =
+      itemId === 'flashlight'
+        ? 'flashlight'
+        : runtime.def.documentText
+        ? 'document'
+        : itemId.startsWith('battery_pack')
+        ? 'battery'
+        : itemId === 'medkit'
+        ? 'medkit'
+        : runtime.def.category;
+    this.sound.playPickup(soundCat);
 
     if (itemId === 'flashlight') {
       this.hasFlashlight = true;
@@ -1370,7 +1579,7 @@ export class GameEngine {
     const cp = resolveCheckpoint(checkpointId);
     this.activeCheckpointId = cp.id;
     this.viewmodel?.triggerUseMotion();
-    this.sound.playPickup();
+    this.sound.playCheckpointChime();
     this.saveProgress();
     this.pushHudState(true);
     useGameStore
@@ -1421,7 +1630,7 @@ export class GameEngine {
     if (spot.type === 'under_bed') {
       this.eyeHeightCurrent = Math.min(this.eyeHeightCurrent, 0.44);
     }
-    this.sound.playDoor(false, false);
+    this.sound.playHidingTransition(true, spot.type);
 
     const hs = this.mansion.hidingSpots.get(spot.id);
     if (hs) {
@@ -1449,7 +1658,14 @@ export class GameEngine {
     });
 
     if (witnessed) {
-      useGameStore.getState().showToast('He saw you hide! Get out before he reaches you!', 'danger');
+      const keeperSpatial = computeSpatialAudio(
+        this.keeperAI.position,
+        this.playerPos,
+        this.playerYaw
+      );
+      this.sound.playKeeperVoice('inspect_hiding', keeperSpatial, {
+        underBed: spot.type === 'under_bed',
+      });
     } else {
       useGameStore.getState().showToast(`Hidden inside ${spot.name}. Stay silent — press [E] to exit.`, 'info');
     }
@@ -1536,11 +1752,12 @@ export class GameEngine {
     }
   }
 
-  private triggerVictory(endingId: EndingId): void {
+  private triggerVictory(endingId: EndingId, skipCutscene = false): void {
     this.activeEndingCinematic = endingId;
     this.cinematicTimer = 0;
     this.keysHeld.clear();
     this.exitPointerLock();
+    this.sound.stopKeeperVoice();
     this.sound.playEndingMusic(endingId);
     clearSave();
 
@@ -1567,8 +1784,48 @@ export class GameEngine {
       attemptsUsed: this.maxAttempts - this.attemptsRemaining,
       difficulty: this.difficulty,
     });
-    store.setScreen('victory');
     platformAdapter.gameplayStop();
+
+    if (!skipCutscene && store.settings.storyMode) {
+      this.activeStoryCutscene = {
+        kind: 'ending',
+        endingId,
+        elapsed: 0,
+        cuesFired: new Set(),
+      };
+      store.syncHud({ damageFlash: 0, nightTransitionText: null });
+      store.setScreen('cutscene');
+      const kf = evaluateEndingStoryKeyframe(0, endingId, this.baseFov);
+      this.applyStoryCutsceneFrame(kf, 0.016);
+      this.syncCutsceneOverlay(kf);
+      this.renderFrame();
+      return;
+    }
+
+    this.finishEndingStoryCutscene();
+  }
+
+  private finishEndingStoryCutscene(): void {
+    const endingId = this.activeStoryCutscene?.endingId ?? this.activeEndingCinematic ?? 'main_gate';
+    this.activeStoryCutscene = null;
+    this.activeEndingCinematic = endingId;
+    this.cinematicTimer = 0;
+
+    const store = useGameStore.getState();
+    store.syncHud({ damageFlash: 0 });
+    store.syncCutscene({
+      cutsceneKind: null,
+      cutsceneSubtitle: '',
+      cutsceneCaption: '',
+      cutsceneFadeAlpha: 0,
+      cutsceneAllowSkip: false,
+    });
+    // Seed the final Angry Keeper backdrop behind OutcomeModal
+    const finalKf = evaluateEndingStoryKeyframe(ENDING_STORY_DURATION - 1.2, endingId, this.baseFov);
+    for (let i = 0; i < 16; i++) {
+      this.applyStoryCutsceneFrame(finalKf, 0.04);
+    }
+    store.setScreen('victory');
     platformAdapter.happytime();
   }
 
@@ -1811,7 +2068,7 @@ export class GameEngine {
   private scheduleNextFrame(): void {
     if (this.disposed) return;
     if (this.isSoftwareGl) {
-      const delayMs = this.showcasePose ? 450 : 420;
+      const delayMs = this.showcasePose || this.staticShowcase ? 450 : 420;
       this.afterDraw(() => this.tick(), delayMs);
     } else {
       this.frameId = requestAnimationFrame(() => this.tick());
@@ -1856,7 +2113,7 @@ export class GameEngine {
 
     if (!this.contextLost) {
       const screen = useGameStore.getState().screen;
-      if (this.isSoftwareGl && this.showcasePose) {
+      if (this.isSoftwareGl && (this.showcasePose || this.staticShowcase)) {
         // Static software-GL inspection pose already rendered; keep main thread free for captures
         this.scheduleNextFrame();
         return;
@@ -1864,7 +2121,13 @@ export class GameEngine {
       if (screen === 'title') {
         this.updateTitleCamera(dt);
         this.updateEnvironmentFX(dt);
+        this.sound.updateMenuAtmosphere(dt);
         this.updatePostFXUniforms('title', dt);
+        this.renderFrame();
+      } else if (screen === 'cutscene' && this.activeStoryCutscene) {
+        this.updateStoryCutscene(simDt);
+        this.updateEnvironmentFX(simDt);
+        this.updatePostFXUniforms('cutscene', simDt);
         this.renderFrame();
       } else if (screen === 'victory' && this.activeEndingCinematic) {
         this.updateEndingCinematic(simDt);
@@ -1905,49 +2168,301 @@ export class GameEngine {
     this.updatePooledLights({ x: 0, y: 2.8, z: 15.2 }, dt);
   }
 
-  private updateEndingCinematic(dt: number): void {
-    this.cinematicTimer += dt;
-    const t = this.cinematicTimer;
-
-    if (this.activeEndingCinematic === 'main_gate') {
-      // Main Iron Gate swings wide open into the misty lightning-lit forest road
-      const swing = Math.min(1.42, t * 0.68);
-      this.mansion.mainGateLeft.rotation.y = -swing;
-      this.mansion.mainGateRight.rotation.y = swing;
-      const forwardZ = 26.2 + Math.min(14, t * 2.4);
-      this.camera.position.set(Math.sin(t * 0.35) * 1.2, 2.1 + t * 0.14, forwardZ);
-      _camTarget.set(0, 2.0, 50);
-      this.camera.lookAt(_camTarget);
-      this.applyZoneAtmosphere('outdoor', dt);
-      this.updatePooledLights({ x: 0, y: 2.6, z: 32.0 }, dt);
-    } else if (this.activeEndingCinematic === 'garage') {
-      // Vintage Escape Sedan headlights blaze with volumetric cones as it accelerates down the rain-slick driveway
-      this.mansion.escapeCarHeadlightCones.visible = true;
-      const accelZ = -8.5 + Math.min(30, t * t * 1.15 + t * 3.8);
-      this.mansion.escapeCarGroup.position.z = accelZ;
-      this.camera.position.set(17.4 - Math.min(2.2, t * 0.45), 2.65, accelZ - 5.2);
-      _camTarget.set(22.0, 1.15, accelZ + 3.2);
-      this.camera.lookAt(_camTarget);
-      this.applyZoneAtmosphere('outdoor', dt);
-      // Use pooled light 0 as blazing dynamic road-glare ahead of the sedan headlights
-      if (this.pooledLights[0]) {
-        this.pooledLights[0].color.setHex(0xffe6aa);
-        this.pooledLights[0].position.set(22.0, 1.1, accelZ + 5.6);
-        this.pooledLights[0].intensity = 8.5;
-      }
-    } else {
-      // Underground Tunnel Exit sweeping through moonlit culvert bars into open valley mist
-      const exitX = -19.8 - Math.min(8.5, t * 1.75);
-      const riseY = -2.55 + Math.min(3.4, Math.max(0, t - 1.1) * 0.72);
-      this.camera.position.set(exitX, riseY, -8.0 + Math.sin(t * 0.4) * 0.35);
-      _camTarget.set(-38, riseY + 0.65, -8.0);
-      this.camera.lookAt(_camTarget);
-      this.applyZoneAtmosphere(exitX < -23.5 ? 'outdoor' : 'basement', dt);
-      this.updatePooledLights({ x: exitX, y: riseY, z: -8.0 }, dt);
+  private syncCutsceneOverlay(kf: StoryCutsceneKeyframe): void {
+    const store = useGameStore.getState();
+    store.syncCutscene({
+      cutsceneKind: kf.kind,
+      cutsceneSubtitle: kf.subtitle,
+      cutsceneCaption: kf.caption,
+      cutsceneFadeAlpha: Number(kf.fadeAlpha.toFixed(3)),
+      cutsceneAllowSkip: kf.allowSkip,
+    });
+    if (Math.abs((store.damageFlash ?? 0) - kf.damageFlash) > 0.02) {
+      store.syncHud({ damageFlash: kf.damageFlash });
     }
+  }
+
+  private applyStoryCutsceneFrame(kf: StoryCutsceneKeyframe, dt: number): void {
+    this.camera.position.set(kf.cameraPos.x, kf.cameraPos.y, kf.cameraPos.z);
+    _camTarget.set(kf.lookTarget.x, kf.lookTarget.y, kf.lookTarget.z);
+    this.camera.lookAt(_camTarget);
+    if (kf.cameraRoll !== 0) {
+      this.camera.rotation.z += kf.cameraRoll;
+    }
+    this.currentFov = kf.fov;
+    this.camera.fov = kf.fov;
+    this.camera.updateProjectionMatrix();
+
     this.flashlight.intensity = 0;
     this.flashlightSpill.intensity = 0;
     this.viewmodel?.setVisible(false);
+
+    this.mansion.mainGateLeft.rotation.y = -kf.gateOpenAmount;
+    this.mansion.mainGateRight.rotation.y = kf.gateOpenAmount;
+
+    if (kf.carPos) {
+      this.mansion.escapeCarGroup.position.set(kf.carPos.x, kf.carPos.y, kf.carPos.z);
+      this.mansion.escapeCarGroup.rotation.y = kf.carYaw ?? 0;
+    }
+    this.mansion.escapeCarHeadlightCones.visible = Boolean(kf.carHeadlights);
+
+    this.keeperModel.group.visible = kf.keeperVisible;
+    if (kf.keeperVisible) {
+      this.keeperModel.group.position.set(kf.keeperPos.x, kf.keeperPos.y, kf.keeperPos.z);
+      this.keeperModel.group.rotation.y = kf.keeperYaw;
+      this.keeperModel.setDetailLevel(true);
+      this.keeperModel.updateAnimation(
+        dt,
+        kf.keeperState,
+        kf.keeperSpeed,
+        this.elapsedClock,
+        kf.keeperAction,
+        kf.keeperActionProgress
+      );
+    }
+
+    this.applyZoneAtmosphere(kf.floor, dt);
+    this.updatePooledLights(kf.cameraPos, dt);
+  }
+
+  private triggerStoryCutsceneCues(kf: StoryCutsceneKeyframe, cues: Set<string>): void {
+    const fireOnce = (key: string, fn: () => void) => {
+      if (cues.has(key)) return;
+      cues.add(key);
+      fn();
+    };
+
+    if (kf.kind === 'intro') {
+      // Rhythmic walking footsteps down the rain-drenched driveway
+      if (kf.phase === 'arrival' && kf.elapsed > 0.35) {
+        const stepBucket = Math.floor(kf.elapsed / 0.56);
+        fireOnce(`arr_step_${stepBucket}`, () => {
+          this.sound.playFootstep(false, false, 'outdoor');
+        });
+      }
+      if (kf.elapsed >= 0.8) {
+        fireOnce('intro_storm', () => {
+          this.stormState = { ...this.stormState, flashAge: 0, thunderDelay: 0.2 };
+          this.sound.playThunderClap(true, -0.25);
+        });
+      }
+      if (kf.elapsed >= 5.95) {
+        fireOnce('ambush_steps', () => {
+          this.sound.playKeeperFootstep(5.0, true);
+          this.sound.playKeeperUnpredictableCue('lantern_creak', {
+            pan: 0.15,
+            gain: 0.72,
+            distance: 4.5,
+            sameFloor: true,
+            verticalDelta: 0,
+            lowpassHz: 4200,
+          });
+        });
+      }
+      if (kf.elapsed >= 6.45) {
+        fireOnce('ambush_step2', () => this.sound.playKeeperFootstep(3.2, true));
+      }
+      if (kf.elapsed >= 7.1) {
+        fireOnce('ambush_spotted', () => {
+          this.sound.playKeeperSpotted();
+          this.sound.playKeeperWindup();
+        });
+      }
+      if (kf.elapsed >= 7.25) {
+        fireOnce('ambush_voice', () => {
+          this.sound.playKeeperVoice(
+            'spotted',
+            {
+              pan: 0.05,
+              gain: 0.88,
+              distance: 4.0,
+              sameFloor: true,
+              verticalDelta: 0,
+              lowpassHz: 4200,
+            },
+            {
+              textOverride: 'There you are... little mouse!',
+              forceSpeak: true,
+            }
+          );
+        });
+      }
+      if (kf.elapsed >= 8.35) {
+        fireOnce('ambush_hit', () => {
+          this.sound.playAttackScare();
+        });
+      }
+      if (kf.elapsed >= 11.4) {
+        fireOnce('wake_creak', () => {
+          this.sound.playFloorCreak(0.16, 0.35);
+          this.sound.playKeeperFootstep(
+            {
+              pan: 0.45,
+              gain: 0.42,
+              distance: 6.5,
+              sameFloor: true,
+              verticalDelta: 0,
+              lowpassHz: 1150,
+            },
+            false
+          );
+        });
+      }
+      if (kf.elapsed >= 11.75) {
+        fireOnce('wake_voice', () => {
+          this.sound.playKeeperVoice(
+            'intro_welcome',
+            {
+              pan: 0.38,
+              gain: 0.88,
+              distance: 5.5,
+              sameFloor: true,
+              verticalDelta: 0,
+              lowpassHz: 1650,
+            },
+            {
+              textOverride: getIntroWelcomeSpeech(this.difficulty),
+              forceSpeak: true,
+            }
+          );
+        });
+      }
+      if (kf.elapsed >= 13.0) {
+        fireOnce('wake_step2', () => {
+          this.sound.playKeeperFootstep(
+            {
+              pan: 0.25,
+              gain: 0.35,
+              distance: 7.2,
+              sameFloor: true,
+              verticalDelta: 0,
+              lowpassHz: 1100,
+            },
+            false
+          );
+        });
+      }
+    } else if (kf.kind === 'ending') {
+      if (kf.phase === 'escape_departure' && this.activeStoryCutscene?.endingId === 'main_gate') {
+        const stepBucket = Math.floor(kf.elapsed / 0.44);
+        fireOnce(`esc_step_${stepBucket}`, () => {
+          this.sound.playFootstep(true, false, 'outdoor');
+        });
+      }
+      if (kf.phase === 'escape_departure' && kf.elapsed >= 2.0) {
+        fireOnce('escape_chase_voice', () => {
+          this.sound.playKeeperVoice(
+            'chase',
+            {
+              pan: -0.1,
+              gain: 0.56,
+              distance: 13.5,
+              sameFloor: true,
+              verticalDelta: 0,
+              lowpassHz: 2600,
+            },
+            {
+              textOverride: 'Come back here...! Nobody leaves my house...!',
+              forceSpeak: true,
+            }
+          );
+        });
+      }
+      if (kf.phase === 'keeper_rage') {
+        if (kf.elapsed >= 5.35) {
+          fireOnce('rage_storm', () => {
+            this.stormState = { ...this.stormState, flashAge: 0, thunderDelay: 0.15 };
+            this.sound.playThunderClap(true, 0.2);
+          });
+        }
+        if (kf.elapsed >= 5.5 && kf.elapsed < 6.4) {
+          const rushStep = Math.floor(kf.elapsed / 0.38);
+          fireOnce(`rage_rush_${rushStep}`, () => {
+            this.sound.playKeeperFootstep(4.5, true);
+          });
+        }
+        if (kf.elapsed >= 6.4) {
+          fireOnce('rage_voice', () => {
+            const spatial = {
+              pan: 0,
+              gain: 0.94,
+              distance: 4.5,
+              sameFloor: true,
+              verticalDelta: 0,
+              lowpassHz: 4200,
+            };
+            this.sound.playKeeperFrustratedSound(spatial, false);
+            this.sound.playKeeperVoice('escape_rage', spatial, { forceSpeak: true });
+          });
+        }
+      }
+    }
+  }
+
+  private updateStoryCutscene(dt: number): void {
+    const cs = this.activeStoryCutscene;
+    if (!cs) return;
+    cs.elapsed += dt;
+
+    if (cs.kind === 'intro') {
+      const kf = evaluateIntroStoryKeyframe(cs.elapsed, this.difficulty, this.baseFov);
+      this.sound.updateAtmosphere(
+        dt,
+        kf.phase === 'ambush' ? 5.5 : kf.phase === 'awakening' ? 7.5 : 24,
+        kf.phase === 'ambush',
+        false,
+        false,
+        kf.floor === 'outdoor',
+        undefined,
+        false,
+        kf.floor,
+        this.puzzles.electrical_power,
+        false
+      );
+      this.applyStoryCutsceneFrame(kf, dt);
+      this.triggerStoryCutsceneCues(kf, cs.cuesFired);
+      this.syncCutsceneOverlay(kf);
+      if (cs.elapsed >= INTRO_STORY_DURATION) {
+        this.beginActOnePlaythrough();
+      }
+    } else {
+      const endingId = cs.endingId ?? 'main_gate';
+      const kf = evaluateEndingStoryKeyframe(cs.elapsed, endingId, this.baseFov);
+      this.sound.updateAtmosphere(
+        dt,
+        kf.phase === 'keeper_rage' ? 5.5 : 22,
+        false,
+        false,
+        false,
+        kf.floor === 'outdoor',
+        undefined,
+        kf.floor === 'basement',
+        kf.floor,
+        this.puzzles.electrical_power,
+        false
+      );
+      this.applyStoryCutsceneFrame(kf, dt);
+      this.triggerStoryCutsceneCues(kf, cs.cuesFired);
+      this.syncCutsceneOverlay(kf);
+      if (cs.elapsed >= ENDING_STORY_DURATION) {
+        this.finishEndingStoryCutscene();
+      }
+    }
+  }
+
+  private updateEndingCinematic(dt: number): void {
+    this.cinematicTimer += dt;
+    const endingId = this.activeEndingCinematic ?? 'main_gate';
+    // Hold live animated Angry Keeper watching furiously from behind the perimeter gate/fence behind OutcomeModal
+    const kf = evaluateEndingStoryKeyframe(
+      ENDING_STORY_DURATION - 1.5,
+      endingId,
+      this.baseFov
+    );
+    // Gentle slow orbit sway around the furious Keeper
+    const sway = Math.sin(this.cinematicTimer * 0.42) * 0.45;
+    kf.cameraPos.x += sway;
+    this.applyStoryCutsceneFrame(kf, dt);
   }
 
   private updatePlaying(dt: number): void {
@@ -2157,8 +2672,7 @@ export class GameEngine {
       if (this.footstepDistAccum >= stepLen) {
         this.footstepDistAccum = 0;
         const room = findRoomAt(this.playerPos, this.blueprint.rooms);
-        const outdoor = room?.floor === 'outdoor';
-        this.sound.playFootstep(wantSprint, this.crouching, outdoor);
+        this.sound.playFootstep(wantSprint, this.crouching, room?.floor ?? 'ground');
         const noise = this.crouching
           ? NOISE_LEVELS.crouchWalk
           : wantSprint
@@ -2323,7 +2837,7 @@ export class GameEngine {
       this.keeperAI.position,
       this.playerPos,
       this.playerYaw,
-      26
+      34
     );
     const decision = this.keeperScheduler.evaluate(
       dt,
@@ -2334,6 +2848,7 @@ export class GameEngine {
     this.keeperModel.setDetailLevel(decision.highDetailModel);
 
     const room = findRoomAt(this.playerPos, this.blueprint.rooms);
+    const playerFloor = room?.floor ?? 'ground';
 
     if (!decision.shouldStepAI) {
       this.sound.updateAtmosphere(
@@ -2342,9 +2857,12 @@ export class GameEngine {
         this.keeperAI.state === 'CHASE' || this.keeperAI.state === 'ATTACK',
         Boolean(this.hidingSpotId),
         this.puzzles.generator,
-        room?.floor === 'outdoor',
+        playerFloor === 'outdoor',
         keeperSpatial,
-        room?.floor === 'basement'
+        playerFloor === 'basement',
+        playerFloor,
+        this.puzzles.electrical_power,
+        this.stamina < 22
       );
       return;
     }
@@ -2386,8 +2904,8 @@ export class GameEngine {
 
     if (events.rattledLockedDoorId) {
       this.sound.playKeeperDoorSound(keeperSpatial, true);
-      if (events.distanceToPlayer < 12) {
-        useGameStore.getState().showToast('Heavy knuckles rattle a locked door nearby...', 'warn');
+      if (events.distanceToPlayer < 16) {
+        this.sound.playKeeperVoice('locked_door', keeperSpatial);
       }
     }
 
@@ -2412,10 +2930,11 @@ export class GameEngine {
     // 3D spatialized Keeper footsteps & metallic keyring clink synced to stride
     if (this.keeperAI.currentSpeed > 0.25) {
       this.keeperStepAccum += this.keeperAI.currentSpeed * decision.stepDt;
-      const stepDist = this.keeperAI.state === 'CHASE' ? 1.48 : 1.28;
+      const isChasingNow = this.keeperAI.state === 'CHASE' || this.keeperAI.state === 'ATTACK';
+      const stepDist = isChasingNow ? 1.48 : 1.28;
       if (this.keeperStepAccum >= stepDist) {
         this.keeperStepAccum = 0;
-        this.sound.playKeeperFootstep(keeperSpatial);
+        this.sound.playKeeperFootstep(keeperSpatial, isChasingNow);
       }
     }
 
@@ -2425,25 +2944,48 @@ export class GameEngine {
       this.keeperAI.state === 'CHASE' || this.keeperAI.state === 'ATTACK',
       Boolean(this.hidingSpotId),
       this.puzzles.generator,
-      room?.floor === 'outdoor',
+      playerFloor === 'outdoor',
       keeperSpatial,
-      room?.floor === 'basement'
+      playerFloor === 'basement',
+      playerFloor,
+      this.puzzles.electrical_power,
+      this.stamina < 22
     );
 
     if (events.audioCue) {
-      this.sound.playKeeperUnpredictableCue(events.audioCue, keeperSpatial);
+      if (events.audioCue === 'frustrated_snarl') {
+        this.sound.playKeeperFrustratedSound(keeperSpatial, Boolean(this.hidingSpotId));
+        this.sound.playKeeperVoice('frustrated', keeperSpatial);
+      } else {
+        this.sound.playKeeperUnpredictableCue(events.audioCue, keeperSpatial);
+        if (events.audioCue === 'taunt_mutter') {
+          this.sound.playKeeperVoice('taunt_hidden', keeperSpatial);
+        } else if (events.audioCue === 'raspy_mutter') {
+          this.sound.playKeeperVoice('prowl', keeperSpatial);
+        }
+      }
+    }
+
+    if (events.failedSearchGaveUp) {
+      if (events.audioCue !== 'frustrated_snarl') {
+        this.sound.playKeeperFrustratedSound(keeperSpatial, Boolean(this.hidingSpotId));
+      }
+      this.sound.playKeeperVoice('frustrated', keeperSpatial);
     }
 
     if (events.detectedPlayer) {
       this.sound.playKeeperSpotted();
+      this.sound.playKeeperVoice('spotted', keeperSpatial);
       this.cameraTrauma = Math.max(this.cameraTrauma, 0.42);
-      useGameStore.getState().showToast('THE KEEPER SPOTTED YOU! Run or break line of sight!', 'danger');
-    } else if (events.suspiciousAlert && events.distanceToPlayer < 16) {
-      useGameStore.getState().showToast('The Keeper pauses, peering into the dark...', 'warn');
+    } else if (events.suspiciousAlert && events.distanceToPlayer < 18) {
+      this.sound.playKeeperVoice('suspicious', keeperSpatial);
+    } else if (this.keeperAI.state === 'CHASE') {
+      this.sound.playKeeperVoice('chase', keeperSpatial);
     }
 
     if (events.attackWindup) {
       this.sound.playKeeperWindup();
+      this.sound.playKeeperVoice('attack', keeperSpatial);
     }
 
     if (events.openingHidingSpotId) {
@@ -2453,15 +2995,9 @@ export class GameEngine {
         hs.autoCloseTimer = this.hidingSpotId === events.openingHidingSpotId ? 0 : 1.8;
       }
       this.sound.playHidingInspectSound(keeperSpatial);
-      if (this.hidingSpotId === events.openingHidingSpotId) {
-        const isBed = hs?.def.type === 'under_bed';
-        useGameStore.getState().showToast(
-          isBed
-            ? 'The Keeper drops to his knees and looks under the bed!'
-            : 'The Keeper grabs the doors and wrenches your hiding spot open!',
-          'danger'
-        );
-      }
+      this.sound.playKeeperVoice('inspect_hiding', keeperSpatial, {
+        underBed: hs?.def.type === 'under_bed',
+      });
     }
 
     // Keep player camera focused on Keeper as he tears open wardrobe or peers under bed
@@ -2480,16 +3016,6 @@ export class GameEngine {
       this.playerYaw += diff * (1 - Math.exp(-8 * dt));
       const targetPitch = this.keeperAI.animAction === 'inspect_under_bed' ? -0.02 : 0.06;
       this.playerPitch = THREE.MathUtils.damp(this.playerPitch, targetPitch, 8, dt);
-    }
-
-    if (events.inspectedHidingSpotId) {
-      if (!events.caughtInHidingSpotId && events.distanceToPlayer < 14) {
-        useGameStore.getState().showToast('The Keeper wrenches open a nearby hiding spot...', 'warn');
-      }
-    }
-
-    if (events.caughtInHidingSpotId) {
-      useGameStore.getState().showToast('The Keeper found you inside your hiding spot!', 'danger');
     }
 
     if (events.attackedPlayer) {
@@ -2814,6 +3340,17 @@ export class GameEngine {
   // =========================================================================
   private readonly onKeyDown = (e: KeyboardEvent) => {
     const store = useGameStore.getState();
+
+    // Cutscene skip with Space / Enter / Escape
+    if (store.screen === 'cutscene') {
+      if (e.code === 'Space' || e.code === 'Enter' || e.code === 'Escape') {
+        e.preventDefault();
+        if (store.cutsceneAllowSkip) {
+          this.skipCutscene();
+        }
+      }
+      return;
+    }
 
     // Title screen Start handshake with Enter / Space
     if (store.screen === 'title') {

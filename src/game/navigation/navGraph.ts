@@ -13,7 +13,11 @@ export class NavGraph {
     return this.nodesById.get(id);
   }
 
-  findNearestNode(pos: Vec3, preferSameFloor = true): NavNode | null {
+  findNearestNode(
+    pos: Vec3,
+    preferSameFloor = true,
+    nodePenalty?: (node: NavNode) => number
+  ): NavNode | null {
     let best: NavNode | null = null;
     let bestScore = Infinity;
 
@@ -23,7 +27,8 @@ export class NavGraph {
       const dy = n.y - pos.y;
       const dz = n.z - pos.z;
       const floorPenalty = preferSameFloor && Math.abs(dy) > 1.8 ? 1600 : dy * dy * 4;
-      const score = dx * dx + dz * dz + floorPenalty;
+      const extraPenalty = nodePenalty ? nodePenalty(n) : 0;
+      const score = dx * dx + dz * dz + floorPenalty + extraPenalty;
       if (score < bestScore) {
         bestScore = score;
         best = n;
@@ -89,10 +94,12 @@ export class NavGraph {
   findPathBetweenPositions(
     from: Vec3,
     to: Vec3,
-    edgeFilter?: (from: NavNode, to: NavNode) => boolean
+    edgeFilter?: (from: NavNode, to: NavNode) => boolean,
+    fromPenalty?: (node: NavNode) => number,
+    toPenalty?: (node: NavNode) => number
   ): NavNode[] {
-    const start = this.findNearestNode(from);
-    const goal = this.findNearestNode(to);
+    const start = this.findNearestNode(from, true, fromPenalty);
+    const goal = this.findNearestNode(to, true, toPenalty);
     if (!start || !goal) return [];
     return this.findPath(start.id, goal.id, edgeFilter);
   }

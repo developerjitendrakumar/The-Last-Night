@@ -19,6 +19,7 @@ export interface SpatialAudioParams {
   gain: number; // 0 .. 1 distance + floor attenuated
   distance: number;
   sameFloor: boolean;
+  verticalDelta: number; // > +2.2 = overhead floor, < -2.2 = floor below
   lowpassHz: number;
 }
 
@@ -135,7 +136,7 @@ export function computeSpatialAudio(
   sourcePos: Vec3,
   listenerPos: Vec3,
   listenerYaw: number,
-  maxDistance = 26
+  maxDistance = 34
 ): SpatialAudioParams {
   const dx = sourcePos.x - listenerPos.x;
   const dy = sourcePos.y - listenerPos.y;
@@ -144,7 +145,14 @@ export function computeSpatialAudio(
   const sameFloor = Math.abs(dy) < 2.2;
 
   if (distance >= maxDistance || maxDistance <= 0) {
-    return { pan: 0, gain: 0, distance, sameFloor, lowpassHz: sameFloor ? 4800 : 850 };
+    return {
+      pan: 0,
+      gain: 0,
+      distance,
+      sameFloor,
+      verticalDelta: dy,
+      lowpassHz: sameFloor ? 4800 : 850,
+    };
   }
 
   // Listener right vector matches GameEngine: _right = (cos(yaw), 0, -sin(yaw))
@@ -154,16 +162,16 @@ export function computeSpatialAudio(
   const rawPan = horizDist > 0.15 ? (dx * rx + dz * rz) / horizDist : 0;
   const pan = Math.max(-1, Math.min(1, rawPan));
 
-  // Smooth quadratic rolloff + floor occlusion damping
+  // Smooth terror-range rolloff + floor occlusion damping so approaching footsteps carry down corridors
   const norm = Math.max(0, 1 - distance / maxDistance);
-  const floorMult = sameFloor ? 1.0 : 0.48;
-  const gain = norm * norm * floorMult;
+  const floorMult = sameFloor ? 1.0 : 0.56;
+  const gain = Math.pow(norm, 1.35) * floorMult;
 
   const lowpassHz = sameFloor
     ? Math.round(1400 + norm * 4200)
     : Math.round(480 + norm * 520);
 
-  return { pan, gain, distance, sameFloor, lowpassHz };
+  return { pan, gain, distance, sameFloor, verticalDelta: dy, lowpassHz };
 }
 
 /**

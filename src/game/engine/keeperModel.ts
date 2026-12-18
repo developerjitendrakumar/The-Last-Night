@@ -739,6 +739,7 @@ export class KeeperModel {
     if (
       moveBlend > 0.04 &&
       !isAttack &&
+      action !== 'angry' &&
       action !== 'open_door' &&
       action !== 'inspect_hiding' &&
       action !== 'inspect_under_bed'
@@ -875,6 +876,33 @@ export class KeeperModel {
       rShX = -0.34;
       rShZ = 0.18;
       rElbX = -0.42;
+    } else if (action === 'angry') {
+      // Furious clenched stance glaring after an escaped guest: rapid chest heave, chin tilted to show blazing eyes, raised trembling hook
+      const heave = Math.sin(time * 5.6);
+      const tremor = Math.sin(time * 24.0);
+      pelvisY = 0.945 + heave * 0.022;
+      pelvisRoll = Math.sin(time * 2.1) * 0.028;
+      spinePitch = 0.08 + heave * 0.035;
+      chestPitch = 0.04 + heave * 0.04;
+      chestYaw = Math.sin(time * 1.45) * 0.11 + tremor * 0.028;
+      headYaw = Math.sin(time * 1.15) * 0.12;
+      headPitch = -0.24;
+      headRoll = Math.sin(time * 17.0) * 0.022;
+      jawOpen = 0.36 + Math.abs(Math.sin(time * 4.4)) * 0.12;
+
+      lHipX = -0.14;
+      rHipX = 0.16;
+      lKneeX = 0.2;
+      rKneeX = 0.2;
+
+      // Left arm thrusts storm lantern forward-up lighting his scowling face; right arm raises & shakes clenched hook in fury
+      lShX = -0.94 + heave * 0.04;
+      lShZ = -0.24;
+      lElbX = -0.68;
+
+      rShX = -1.16 + tremor * 0.05;
+      rShZ = 0.22 + Math.cos(time * 19.0) * 0.03;
+      rElbX = -0.82 + heave * 0.04;
     } else if (action === 'stunned' || state === 'STUNNED') {
       spinePitch = -0.16;
       chestPitch = -0.1;
@@ -989,16 +1017,20 @@ export class KeeperModel {
     this.lanternPivot.rotation.z = Math.sin(time * 3.1) * (0.07 + moveBlend * 0.09);
 
     const flicker = 1 + Math.sin(time * 13.7) * 0.09 + Math.sin(time * 27.3) * 0.05;
-    const chaseGlow = isRun || isAttack ? 1.25 : 1.0;
-    this.lanternLight.intensity = (isRun || isAttack ? 4.6 : 3.5) * flicker;
+    const isAngry = action === 'angry';
+    const chaseGlow = isRun || isAttack || isAngry ? 1.32 : 1.0;
+    this.lanternLight.intensity = (isRun || isAttack || isAngry ? 4.8 : 3.5) * flicker;
     this.lanternFlameMat.emissiveIntensity = 3.4 * flicker * chaseGlow;
-    this.lanternHaloMat.opacity = Math.min(0.85, (isRun || isAttack ? 0.68 : 0.48) * flicker);
-    const haloScale = (isRun || isAttack ? 1.38 : 1.12) * (0.96 + flicker * 0.04);
+    this.lanternHaloMat.opacity = Math.min(0.88, (isRun || isAttack || isAngry ? 0.72 : 0.48) * flicker);
+    const haloScale = (isRun || isAttack || isAngry ? 1.4 : 1.12) * (0.96 + flicker * 0.04);
     this.lanternHaloSprite.scale.set(haloScale, haloScale, 1);
-    this.lanternHaloMat.color.setHex(isAttack ? 0xff7b36 : isRun ? 0xff9a44 : 0xffb65e);
+    this.lanternHaloMat.color.setHex(isAngry || isAttack ? 0xff6b2c : isRun ? 0xff9a44 : 0xffb65e);
 
     // Subtle sinister eye glint from beneath the brim reflects AI alertness
-    if (isAttack) {
+    if (isAngry) {
+      this.eyeMat.emissive.setHex(0xff2212);
+      this.eyeMat.emissiveIntensity = 3.2;
+    } else if (isAttack) {
       this.eyeMat.emissive.setHex(0xe82818);
       this.eyeMat.emissiveIntensity = 2.6;
     } else if (state === 'CHASE' || state === 'LOST') {

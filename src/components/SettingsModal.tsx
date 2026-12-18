@@ -165,6 +165,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onApplySettings })
                 className="w-4 h-4 accent-[#c98a3c]"
               />
             </label>
+            <label className="flex items-center justify-between text-xs text-[#c8c0b4] py-1 cursor-pointer">
+              <span>Story Mode (Animated Intro &amp; Ending)</span>
+              <input
+                type="checkbox"
+                checked={settings.storyMode}
+                onChange={(e) => update({ storyMode: e.target.checked })}
+                className="w-4 h-4 accent-[#c98a3c]"
+              />
+            </label>
           </div>
 
           {/* Graphics Quality */}
